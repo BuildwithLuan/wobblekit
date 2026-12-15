@@ -1,0 +1,103 @@
+modules:
+  jira:issuePanel:
+    - key: provedone-panel
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: WobbleKit
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:projectPage:
+    - key: blackbox-page
+      resource: blackbox
+      resolver:
+        function: resolver
+      render: native
+      title: WobbleKit
+  rovo:agent:
+    - key: provedone-agent
+      name: WobbleKit
+      description: Replays why a project wobbled and when it first showed,
+        and checks whether Done claims are backed by evidence (ProveDone sensor).
+      prompt: resource:agent-prompt;agent-prompt.md
+      conversationStarters:
+        - Is this issue actually done?
+        - What evidence is missing?
+        - Which claim is contradicted?
+        - Why did this project wobble?
+      actions:
+        - get-evidence-bundle
+        - get-project-blackbox
+  # Codegeist "Best app with Atlassian MCP" bonus: exposes the same actions
+  # as MCP tools for Rovo Studio custom agents and third-party MCP clients.
+  # This block is self-contained — deleting it (and app.rovo below) removes
+  # MCP exposure without touching the panel, the agent, or the actions.
+  rovo:mcp:
+    - key: provedone-mcp
+      name: WobbleKit MCP
+      tools:
+        - get-evidence-bundle
+        - get-project-blackbox
+  action:
+    - key: get-evidence-bundle
+      name: Get evidence bundle
+      function: getEvidenceBundle
+      actionVerb: GET
+      description: >
+        Collects the evidence attached to a Jira issue (status, subtasks,
+        blocking issues, remote links, attachments, acceptance criteria and
+        recent comments) plus a deterministic readiness verdict. Use this before
+        judging whether an issue is really done.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: false
+          description: "The Jira issue key to inspect, for example PROVE-1. Omit it when
+            the conversation is already in the context of an issue."
+    - key: get-project-blackbox
+      name: Get project wobble replay
+      function: getProjectBlackBox
+      actionVerb: GET
+      description: >
+        Collects a project's WobbleKit signals: timeline of scope additions,
+        transitions, reopened and blocked issues, decision reversals, and
+        knowledge concentration. Use to replay why a project wobbled.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: "The Jira project key to replay, for example MOBL."
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: getEvidenceBundle
+      handler: actions.getEvidenceBundle
+    - key: getProjectBlackBox
+      handler: actions.getProjectBlackBox
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+  - key: blackbox
+    path: src/frontend/blackbox.jsx
+  - key: agent-prompt
+    path: prompts
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+app:
+  rovo:
+    tag: prove
+    description: Replay why a project wobbled; verify Done claims against evidence
+    keywords:
+      - wobble
+      - replay
+      - evidence
+      - leave
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/f158565e-7c58-4ddc-87a1-ee25bc1d9647

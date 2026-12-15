@@ -1,0 +1,20 @@
+{
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/bridge": "^7.5.0",
+    "@forge/react": "^12.6.1",
+    "@forge/resolver": "^2.0.2",
+    "react": "^18.3.1"
+  },
+  "description": "WobbleKit - Why did this project wobble, and when could we first see it? A Forge app that replays project signals, with the ProveDone evidence sensor: Done is a claim. Prove it.",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "name": "wobblekit",
+  "private": true,
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  },
+  "type": "module",
+  "version": "0.1.0"
+}
