@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import ForgeReconciler, {
   Button,
   DatePicker,
+  DynamicTable,
   Heading,
   Inline,
   Lozenge,
@@ -36,6 +37,16 @@ const SIGNAL_APPEARANCE = {
 const RISK_APPEARANCE = { low: 'success', medium: 'moved', high: 'removed' };
 
 const dateOnly = (iso) => (iso ? String(iso).slice(0, 10) : '');
+
+// "Ana (3)" for assignees; comment-only holders show their comment
+// signal instead of a misleading zero.
+const holderLabel = (holder, bare = false) => {
+  const detail =
+    holder.count > 0
+      ? `${holder.count}${holder.commentCount ? ` + ${holder.commentCount} commented` : ''}`
+      : `${holder.commentCount} commented`;
+  return bare ? detail : `${holder.name} (${detail})`;
+};
 
 const App = () => {
   const context = useProductContext();
@@ -109,6 +120,23 @@ const App = () => {
           {summary.signals.reopened} reopened · {summary.signals.decisionReversals} decision
           reversals · {summary.soleKnowledgeAreas.length} sole-knowledge areas
         </Text>
+        <Text>
+          Based on the most recent {summary.collection?.count ?? summary.issueCount} issues
+          {summary.collection?.truncated
+            ? ' — this project has more, so older signals are outside the replay window.'
+            : '.'}
+        </Text>
+        {!summary.hasDecisionRecords && (
+          <SectionMessage appearance="information" title="No decision records yet">
+            <Text>
+              No decision records were found in these issues, so Decision Guard and the
+              decision side of the replay have nothing to work with. Record decisions as
+              {' '}"Decision: …" in a comment or description — plain language like "we
+              decided to …" is picked up too — and both will start working. WobbleKit
+              provides the frame; how your team records decisions is up to you.
+            </Text>
+          </SectionMessage>
+        )}
       </Stack>
 
       <Stack space="space.100">
@@ -131,7 +159,8 @@ const App = () => {
       <Stack space="space.100">
         <Heading size="medium">Knowledge concentration</Heading>
         <Text>
-          Approximated from current assignee distribution, not from who truly knows an area.
+          Approximated from assignee distribution (weight 1 per issue) plus comment
+          authorship (0.25 per issue commented on), not from who truly knows an area.
           HHI 1.00 means one person holds everything.
         </Text>
         {summary.concentration.map((area) => (
@@ -139,9 +168,72 @@ const App = () => {
             <Text>
               <Strong>{area.area}</Strong> · {area.issueCount} issues ·{' '}
               {area.meaningful ? `HHI ${area.hhi.toFixed(2)}` : 'too little data for HHI'} ·{' '}
-              {area.people.map((p) => `${p.name} (${p.count})`).join(', ') || 'unassigned'}
+              {area.people
+                .map(
+                  (p) =>
+                    `${p.name} (${p.count} assigned${p.commentCount ? `, ${p.commentCount} commented` : ''})`,
+                )
+                .join(', ') || 'unassigned'}
             </Text>
             {area.soleKnower && <Lozenge appearance="removed">Only {area.soleKnower}</Lozenge>}
+          </Inline>
+        ))}
+      </Stack>
+
+      <Stack space="space.100">
+        <Heading size="medium">Knowledge map (R&amp;R)</Heading>
+        <Text>
+          Who holds what, and who backs them up. Approximated from assignees (weight 1)
+          plus comment authors (0.25 per issue commented on), not from who truly knows
+          an area. A backup holds assigned work or commented on 2+ issues in the area;
+          sole areas have no backup.
+        </Text>
+        <DynamicTable
+          head={{
+            cells: [
+              { key: 'area', content: 'Area' },
+              { key: 'primary', content: 'Primary' },
+              { key: 'backup', content: 'Backup' },
+              { key: 'issues', content: 'Issues (open)' },
+              { key: 'holders', content: 'Holders' },
+            ],
+          }}
+          rows={(summary.knowledgeMap?.areas || []).map((a) => ({
+            key: a.area,
+            cells: [
+              {
+                key: 'area',
+                content: a.sole ? `${a.area} — sole knowledge` : a.area,
+              },
+              {
+                key: 'primary',
+                content: a.primary ? holderLabel(a.primary) : '—',
+              },
+              {
+                key: 'backup',
+                content: a.backup ? holderLabel(a.backup) : 'none',
+              },
+              { key: 'issues', content: `${a.issueCount} (${a.openCount} open)` },
+              {
+                key: 'holders',
+                content:
+                  a.holders.map((h) => `${h.name}: ${holderLabel(h, true)}`).join(' · ') ||
+                  'unassigned',
+              },
+            ],
+          }))}
+        />
+        {(summary.knowledgeMap?.people || []).map((person) => (
+          <Inline key={person.name} space="space.100" alignBlock="center">
+            <Text>
+              <Strong>{person.name}</Strong> · {person.openIssueCount} open · areas:{' '}
+              {person.areas.map((x) => `${x.area} (${x.role})`).join(', ')}
+            </Text>
+            {person.soleAreaCount > 0 && (
+              <Lozenge appearance="removed">
+                {person.soleAreaCount} sole area{person.soleAreaCount > 1 ? 's' : ''}
+              </Lozenge>
+            )}
           </Inline>
         ))}
       </Stack>

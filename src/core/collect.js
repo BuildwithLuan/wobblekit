@@ -19,8 +19,11 @@ const MAX_COMMENTS = 10;
 const MAX_COMMENT_CHARS = 500;
 const MAX_DESCRIPTION_CHARS = 2000;
 
-async function jiraGet(path) {
-  const response = await api.asUser().requestJira(path, {
+// client: 'asUser' (panel/agent — reads only what the invoking user can
+// see) or 'asApp' (workflow validator — no interactive user context is
+// guaranteed during a transition, so the tutorial pattern applies).
+async function jiraGet(path, client = 'asUser') {
+  const response = await api[client]().requestJira(path, {
     headers: { Accept: 'application/json' },
   });
   if (!response.ok) {
@@ -119,20 +122,22 @@ function classifyRemoteLink(link) {
 
 // --- Main collector ----------------------------------------------------------------
 
-export async function collectEvidence(issueKey) {
+export async function collectEvidence(issueKey, client = 'asUser') {
   if (!issueKey) throw new Error('issueKey is required');
 
   const issue = await jiraGet(
     route`/rest/api/3/issue/${issueKey}?fields=${ISSUE_FIELDS}`,
+    client,
   );
   const fields = issue.fields || {};
 
   // Remote links and comments degrade to empty lists on failure: a missing
   // signal must never take the whole panel down.
   const [remoteLinksRaw, commentsRaw] = await Promise.all([
-    jiraGet(route`/rest/api/3/issue/${issueKey}/remotelink`).catch(() => []),
+    jiraGet(route`/rest/api/3/issue/${issueKey}/remotelink`, client).catch(() => []),
     jiraGet(
       route`/rest/api/3/issue/${issueKey}/comment?orderBy=-created&maxResults=${MAX_COMMENTS}`,
+      client,
     ).catch(() => ({ comments: [] })),
   ]);
 

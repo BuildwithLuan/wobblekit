@@ -39,10 +39,21 @@ itself a wobble signal.
 
 ### Sensor 2 · Decision reversals
 
-Decisions written as `Decision: …` in issue descriptions and comments are
-extracted, and reversal language (`supersede`, `revert`, `instead`, …) flags
-the quiet return of a rejected direction. A timeline without decision
+Decisions are extracted from issue descriptions and comments. The explicit
+`Decision: …` marker is the reliable path, but teams that never adopted it
+are not locked out: plain decision language ("we decided to …", "agreed
+to …", "going with …", "chosen approach is …") is caught too, provided a
+concrete direction follows the decision verb — questions, proposals, and
+process talk ("we decided to discuss the options") never become decision
+records. Reversal language (`supersede`, `revert`, `instead`, "decided not
+to", …) flags the quiet return of a rejected direction. If a project has
+no decision records at all, the project page says so and shows how to
+start: WobbleKit provides the frame, the recording habit is the team's. A timeline without decision
 context is just a list; this sensor attaches the *why* to the causal chain.
+**Decision Guard** turns the same records forward: when a new issue's text
+resembles a rejected or reversed direction, the issue panel warns before
+the team walks back into it — "check the decision record", with the matched
+keywords and the recording issue cited.
 
 ### Sensor 3 · Knowledge concentration
 
@@ -51,8 +62,15 @@ distributed across people: headcount, top-holder share, HHI, and
 sole-knowledge areas where only one person holds everything. This connects
 stalls to structure: "review stopped" becomes "review stopped because only
 one person knows this area." Framing matters: this is knowledge resilience,
-not people evaluation. Concentration is approximated from current assignee
-distribution, and the UI says so.
+not people evaluation. Concentration is approximated from assignees
+(weight 1 per issue) plus comment authorship (0.25 per issue commented
+on — reviewers and commenters often hold the knowledge, but a comment is
+weaker evidence than ownership), and the UI says so. A backup must hold
+assigned work or have commented on 2+ issues in the area; one drive-by
+comment does not break sole knowledge. The project page also renders the whole
+**knowledge map (R&R)**: per area the primary holder, the backup (or none),
+and sole-knowledge flags; per person the areas they hold and their open
+load.
 
 ## Leave simulator
 
@@ -67,15 +85,44 @@ feature of a healthy team; this makes it safe to take.
 |---|---|---|
 | Project page | `jira:projectPage` | Signal timeline, knowledge concentration, leave simulator |
 | Issue panel | `jira:issuePanel` | ProveDone verdict, evidence checklist, gap subtasks |
-| Rovo agent | `rovo:agent` + 2 GET `action`s | "Why did this project wobble?" causal replay; "Is this issue actually done?" claim-by-claim verdict table with citations |
-| MCP tools | `rovo:mcp` | `get-evidence-bundle` and `get-project-blackbox` for Rovo Studio custom agents and third-party MCP clients |
+| Rovo agent | `rovo:agent` + 3 GET `action`s | "Why did this project wobble?" causal replay; "Is this issue actually done?" claim-by-claim verdict table with citations |
+| MCP tools | `rovo:mcp` | `get-evidence-bundle`, `get-project-blackbox`, and `verify-citations` for Rovo Studio custom agents and third-party MCP clients |
+| Workflow gate | `jira:workflowValidator` (Preview) | Optional ProveDone gate an admin attaches to a Done transition; blocks Contradicted / Not ready verdicts |
+
+## ProveDone workflow gate (optional, admin-attached)
+
+Observation can become prevention. The app ships a function-based
+`jira:workflowValidator` — **WobbleKit ProveDone gate** — with no
+configuration UI, so it needs no `manage:jira-configuration` scope and runs
+on the existing `read:jira-work` / `write:jira-work` scopes. When an admin
+adds it to a Done transition in a company-managed project, the transition
+evaluates the issue *as if it already had the destination status* with the
+same deterministic rules as the panel: **Contradicted** (open subtasks or
+unresolved blockers) and **Not ready** verdicts block the transition with
+the headline reason; **Proven** and **Claimed only** pass. Thin evidence is
+recorded and visible, not blocked — the gate stops only claims the evidence
+actively contradicts. If the evidence cannot be read, the gate fails open
+and logs, rather than bricking every Done transition on an API hiccup.
+
+Honest limit: **installing the app does not enable the gate.** A project
+admin must add the validator to a Done transition in the workflow editor
+(company-managed projects only; the module is a Forge Preview feature), so
+it is not reproducible from the install link alone. Everything else in this
+README works immediately after install; the gate is depth for teams that
+opt in, demonstrated in the video.
 
 ## Design choices worth knowing
 
-- **Deterministic core, Rovo narration.** Rules fix the signals and verdicts;
-  the Rovo agent only writes the story from those signals and is instructed
-  never to invent dates, causes, people, or decisions. No Forge LLM, no
-  external APIs, no added usage cost.
+- **Deterministic core, Rovo narration, verified citations.** Rules fix the
+  signals and verdicts; the Rovo agent only writes the story from those
+  signals. Every signal, verdict, and warning carries a citation ID
+  (`sig-3`, `verdict-1`, `guard-1`, `area-1`), and before answering the
+  agent passes its draft to the `verify-citations` action, which recomputes
+  the bundle from Jira and deterministically flags unknown IDs, uncited key
+  signals, mismatched dates or issue keys, and factual claims with no
+  citation. Flagged claims are fixed or dropped — the agent never supplies
+  the ground truth it is checked against. No Forge LLM, no external APIs,
+  no added usage cost.
 - **Honesty rules.** A remote link proves a link exists, not that its
   contents were verified. Pull-request merge state is not readable through
   the public Jira REST API, so the app says "linked", never "merged".
@@ -158,7 +205,7 @@ leave simulator will pick all of it up.
 ## MCP bonus
 
 The manifest declares one `rovo:mcp` module (`provedone-mcp`, displayed as
-"WobbleKit MCP") exposing both actions as read-only tools
+"WobbleKit MCP") exposing all three actions as read-only tools
 (`actionVerb: GET`), running with the invoking user's own Jira permissions.
 
 1. **Rovo Studio custom agent**: create or edit a custom agent, add the
@@ -206,8 +253,12 @@ Layout:
 - `src/core/evaluate.js` — ProveDone verdict rules (unit-tested).
 - `src/core/blackbox.js` — timeline, decision extraction, knowledge
   concentration, leave simulation (unit-tested).
+- `src/core/pagination.js` — bounded, time-budgeted issue collection
+  with honest truncation reporting (unit-tested).
 - `src/resolvers/index.js` — panel and project-page resolvers.
 - `src/actions.js` — Rovo/MCP actions.
+- `src/core/gate.js` / `src/validator.js` — ProveDone workflow gate
+  (unit-tested decision, function-based validator handler).
 - `src/frontend/index.jsx` / `blackbox.jsx` — UI Kit panel and project page.
 - `prompts/agent-prompt.md` — Rovo agent prompt.
 
@@ -215,10 +266,17 @@ Layout:
 
 - Changelog dates cannot be backdated, so a freshly seeded demo shows
   signals clustered on one day. Real projects spread naturally over time.
-- Knowledge concentration approximates "who knows" from current assignee
-  distribution, not from history or reviews. The UI labels it as such.
-- Decisions are extracted from the `Decision:` pattern; unmarked decisions
-  are missed by design.
+- Knowledge concentration approximates "who knows" from assignees
+  (weight 1) plus comment authors (0.25 per issue commented on), not from
+  code reviews, pairing, or history outside Jira. The UI labels it as such.
+- Decisions are extracted from the `Decision:` marker and from plain
+  decision/reversal language with a concrete direction attached.
+  Decisions recorded only in chat, meetings, or hedged language are still
+  missed — missing one is better than inventing one.
+- The replay covers the most recent 100 issues (paged, inside a time
+  budget; the panel's Decision Guard scans 50). The project page states
+  the window and flags truncation instead of presenting it as the whole
+  project.
 - Acceptance criteria are read from an "Acceptance Criteria" section in the
   description. Task-list items carry checked state; plain bullets are listed
   without state and never block a Proven verdict.
@@ -227,3 +285,8 @@ Layout:
 - The "Ask WobbleKit in Rovo" button uses the Forge bridge
   `rovo.open()` API (Preview). If it cannot open, the panel tells the user
   how to reach the agent manually.
+- The ProveDone workflow gate is inert until a project admin attaches it
+  to a Done transition (company-managed projects only, Forge Preview
+  module). It fails open if evidence collection errors, and it evaluates
+  the issue as saved — changes typed on the transition screen itself are
+  not included.

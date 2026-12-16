@@ -12,21 +12,91 @@
 // }
 //
 // Honesty rules, same as ProveDone:
-// - Knowledge concentration is approximated from current assignee distribution,
-//   not from who truly "knows" an area. Callers must say so in the UI.
+// - Knowledge concentration is approximated from assignee distribution
+//   (weight 1 per issue) plus comment authorship (0.25 per issue a person
+//   commented on), not from who truly "knows" an area. Callers must say
+//   so in the UI.
 // - Decision extraction is pattern-based. Missing a decision is acceptable;
-//   inventing one is not.
+//   inventing one is not. The explicit `Decision:` marker is the reliable
+//   path; plain decision language ("we decided to …", "going with …") is
+//   also caught, but only with a direction attached and never from a
+//   question or a proposal. WobbleKit provides the frame; how a team
+//   records decisions is theirs to choose.
 
 const DONE_LIKE = /done|complete|resolved|closed|완료/i;
 const REOPEN_LIKE = /reopen|to do|backlog|in progress|다시|재오픈/i;
 const REVERSAL_PATTERN =
-  /supersede|revert|instead of|changed our mind|change of direction|번복|철회|대신/i;
+  /supersede|revert|instead of|changed our mind|change of direction|rolling back|rolled back|backing out|번복|철회|대신/i;
 const DECISION_PATTERN = /^\s*(?:decision|결정)\s*[:：]\s*(.+)$/im;
+
+// Plain decision language, for teams that never adopted the `Decision:`
+// marker. Each pattern captures the direction that follows the decision
+// verb; the capture must still name something concrete (see
+// hasDirection) before the line counts as a decision record.
+const DECISION_LANGUAGE = [
+  /\b(?:we|team|i)\s+(?:have\s+)?decided\s+(?:to|on|that)\s+(.+)$/i,
+  /\bdecided\s+(?:to|on)\s+(.+)$/i,
+  /\b(?:we|team)\s+(?:have\s+)?agreed\s+(?:to|on|that)\s+(.+)$/i,
+  /\bagreed\s+(?:to|on)\s+(.+)$/i,
+  /\b(?:we(?:'re| are)?\s+)?going with\s+(.+)$/i,
+  /\blet'?s go with\s+(.+)$/i,
+  /\bchosen approach\s*(?:is|:)\s*(.+)$/i,
+  /\bthe approach we (?:chose|picked|selected)\s*(?:is|:)?\s*(.+)$/i,
+  /\bfinal call\s*(?:is|:)\s*(.+)$/i,
+  /\bdecision\s+(?:is|was)\s+(?:to\s+)?(.+)$/i,
+  // Korean decision language: "…하기로 결정했다 / 합의했다 / 채택했다".
+  /(.+?)(?:으로|로|하기로)\s*(?:결정|합의|확정)(?:했|하였|함|합니다)/,
+  /(.+?)(?:을|를)\s*(?:채택|선택)(?:했|하였|함|합니다)/,
+];
+
+// Reversal language without a marker. Same direction requirement.
+const REVERSAL_LANGUAGE = [
+  /\b(?:supersed\w*|revert\w*|rolling back|rolled back|backing out of|abandon\w*|dropping|changed our mind(?: about)?|change of direction(?: from| away from)?)\b\s*(?:the\s+|to\s+|from\s+)?(.+)$/i,
+  /\binstead of\s+(.+)$/i,
+  /\bno longer\s+(?:using|going with|staying on|keeping)\s+(.+)$/i,
+  /(.+?)(?:을|를)\s*(?:철회|번복)(?:했|하였|함|합니다)/,
+];
+
+// Lines that talk *about* deciding are not decisions: questions,
+// proposals, and hedges must never become decision records.
+const NOT_A_DECISION =
+  /\?\s*$|^\s*(?:should|could|would|can|do|does|did|is|are)\s+we\b|\b(?:proposal|propose|proposing|suggest|suggestion|considering|maybe|perhaps|might|thinking about|what if|options? (?:are|include))\b|제안|검토\s*중|고민/i;
+
+// Words that describe process, not direction. "We decided to discuss the
+// options tomorrow" decides nothing about where the project is going.
+const PROCESS_WORDS = new Set([
+  'discuss', 'discussion', 'talk', 'check', 'look', 'review', 'revisit',
+  'meet', 'meeting', 'tomorrow', 'later', 'soon', 'today', 'options',
+  'option', 'thing', 'things', 'stuff', 'it', 'this', 'that', 'them',
+  'flow', 'ahead', 'forward', 'back', 'approach', 'plan', 'direction',
+  '논의', '검토', '회의', '내일', '나중에',
+]);
+
+// A direction is concrete when at least two content keywords survive
+// stopword/process removal, or one content keyword rides on a direction
+// noun ("revert that approach" — the noun carries the reference).
+const DIRECTION_NOUN =
+  /\b(?:approach|plan|direction|design|architecture|strategy|migration|gateway|vendor|platform|stack|framework|library|database|service|api|model|policy|process|workflow)\b|방향|방식|계획|설계|게이트웨이|서비스|플랫폼|데이터베이스|아키텍처|마이그레이션|벤더|라이브러리|프레임워크/i;
+
+function directionKeywords(text) {
+  return keywordsOf(text).filter((w) => !PROCESS_WORDS.has(w));
+}
+
+function hasDirection(captured, wholeLine) {
+  const words = directionKeywords(captured);
+  if (words.length >= 2) return true;
+  // "revert that approach": the direction noun itself is the reference,
+  // even though it is a process word for keyword purposes. Only when it
+  // stands alone — "discuss the gateway options tomorrow" mentions a
+  // gateway but decides nothing about it.
+  return keywordsOf(captured).length === 1 && DIRECTION_NOUN.test(captured);
+}
 
 // --- Decisions ---------------------------------------------------------------
 
 export function extractDecisions(issue) {
   const decisions = [];
+  const seen = new Set();
   const sources = [
     { kind: 'description', author: issue.reporter || null, created: issue.created, text: issue.description || '' },
     ...(issue.comments || []).map((c) => ({
@@ -37,37 +107,202 @@ export function extractDecisions(issue) {
     })),
   ];
 
+  const push = (source, text, extra) => {
+    const trimmed = text.trim().slice(0, 300);
+    const dedupeKey = trimmed.toLowerCase();
+    if (!trimmed || seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    decisions.push({
+      issueKey: issue.key,
+      text: trimmed,
+      author: source.author,
+      created: source.created,
+      source: source.kind,
+      ...extra,
+    });
+  };
+
   for (const source of sources) {
-    const match = source.text.match(DECISION_PATTERN);
-    if (match) {
-      decisions.push({
-        issueKey: issue.key,
-        text: match[1].trim().slice(0, 300),
-        author: source.author,
-        created: source.created,
-        source: source.kind,
+    const explicit = source.text.match(DECISION_PATTERN);
+    if (explicit) {
+      push(source, explicit[1], {
         reversal: REVERSAL_PATTERN.test(source.text),
+        pattern: 'explicit',
       });
-    } else if (REVERSAL_PATTERN.test(source.text) && source.kind === 'comment') {
-      // A reversal mention without a Decision: marker is still a signal,
-      // but keep the excerpt short and mark it as unmarked.
-      const line = source.text
-        .split('\n')
-        .find((l) => REVERSAL_PATTERN.test(l));
-      if (line) {
-        decisions.push({
-          issueKey: issue.key,
-          text: line.trim().slice(0, 300),
-          author: source.author,
-          created: source.created,
-          source: source.kind,
-          reversal: true,
-          unmarked: true,
-        });
+      continue;
+    }
+
+    // Unmarked records: scan line by line so a decision buried in a
+    // longer comment still counts, and cap per source so one verbose
+    // comment cannot flood the timeline.
+    let foundInSource = 0;
+    for (const rawLine of source.text.split('\n')) {
+      if (foundInSource >= 2) break;
+      const line = rawLine.trim();
+      if (!line || NOT_A_DECISION.test(line)) continue;
+
+      let matched = false;
+      for (const pattern of REVERSAL_LANGUAGE) {
+        const m = line.match(pattern);
+        if (m && hasDirection(m[1], line)) {
+          push(source, line, { reversal: true, unmarked: true, pattern: 'reversal-language' });
+          matched = true;
+          break;
+        }
+      }
+      if (matched) {
+        foundInSource += 1;
+        continue;
+      }
+      for (const pattern of DECISION_LANGUAGE) {
+        const m = line.match(pattern);
+        if (m && hasDirection(m[1], line)) {
+          push(source, line, {
+            reversal: REVERSAL_PATTERN.test(line),
+            unmarked: true,
+            pattern: 'decision-language',
+          });
+          foundInSource += 1;
+          break;
+        }
       }
     }
   }
   return decisions;
+}
+
+// --- Decision Guard ------------------------------------------------------------
+//
+// Warns before an issue walks back into a direction the team already
+// rejected or reversed. Keyword overlap only: a warning means "this
+// resembles a rejected direction, check the record", never "this is
+// forbidden". Missing a resemblance is acceptable; inventing one is not.
+
+const REJECTED_PATTERN =
+  /reject|declined|do not|don't|avoid|never|decided not to|not going with|기각|반려|하지\s*말|금지/i;
+
+const STOPWORDS = new Set([
+  'the', 'a', 'an', 'and', 'or', 'of', 'to', 'for', 'in', 'on', 'with',
+  'we', 'our', 'this', 'that', 'it', 'is', 'are', 'be', 'as', 'at', 'by',
+  'from', 'into', 'use', 'using', 'used', 'decision', 'decided', 'instead',
+  'supersede', 'supersedes', 'superseded', 'revert', 'reverts', 'reverted',
+  'reject', 'rejected', 'declined', 'avoid', 'never', 'all',
+  // 'old'/'new' are NOT stopwords: they are often the whole difference
+  // between the adopted direction and the rejected one ("the old
+  // gateway" vs "the new gateway"). Dropping them made the guard blind
+  // to exactly the resemblance it exists to catch.
+  // Anaphoric stand-ins and calendar words carry no direction either:
+  // "the old one" names nothing by itself, and "the October decision"
+  // dates a decision without describing it.
+  'one', 'january', 'february', 'march', 'april', 'may', 'june', 'july',
+  'august', 'september', 'october', 'november', 'december',
+  '결정', '대신', '기각', '반려', '철회', '번복',
+]);
+
+export function keywordsOf(text) {
+  return [
+    ...new Set(
+      String(text || '')
+        .toLowerCase()
+        .split(/[^a-z0-9가-힣]+/i)
+        .filter((w) => w.length >= 3 && !STOPWORDS.has(w)),
+    ),
+  ];
+}
+
+// The rejected direction is often named after the reversal marker:
+// "use the new gateway instead of staying on the old gateway" rejects
+// staying on the old gateway, not the new one. Extract that phrase when
+// present so the guard matches the direction that was turned away from.
+export function rejectedPhraseOf(decision) {
+  const text = decision.text || '';
+
+  // "use the new gateway instead of the old one" — the rejected phrase
+  // is anaphoric: "the old one" only means something through its
+  // antecedent. Resolve the stand-in to the last content word before
+  // "instead of" so the phrase becomes "the old gateway". Without
+  // this, the phrase has a single keyword, extraction falls through
+  // to a later clause ("supersedes the October decision to stay"),
+  // and the guard ends up matching on calendar noise instead of the
+  // rejected direction.
+  const instead = text.match(/^(.*?)\binstead of\s+(.+?)(?:\.|;|$)/i);
+  if (instead) {
+    let phrase = instead[2].trim();
+    if (/\b(?:one|it|that|this)\b/i.test(phrase)) {
+      const antecedent = keywordsOf(instead[1]).at(-1);
+      if (antecedent) {
+        phrase = phrase.replace(/\b(?:one|it|that|this)\b/i, antecedent);
+      }
+    }
+    if (keywordsOf(phrase).length >= 2) return phrase;
+  }
+
+  const patterns = [
+    /supersed\w*\s+(?:the\s+)?(?:\w+\s+){0,3}?(?:decision|call|plan)?\s*(?:to\s+)?(.+?)(?:\.|;|$)/i,
+    /(?:rejected|declined|기각|반려)\s*[:：]?\s*(.+?)(?:\.|;|$)/i,
+    /(?:decided|agreed)\s+not\s+to\s+(.+?)(?:\.|;|$)/i,
+    /not\s+(?:going|moving|staying)\s+(?:with|on)\s+(.+?)(?:\.|;|$)/i,
+    /dropping\s+(.+?)\s+in favou?r of\s+/i,
+    /(?:do not|don't|avoid|never)\s+(.+?)(?:\.|;|$)/i,
+  ];
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    if (match && keywordsOf(match[1]).length >= 2) return match[1].trim();
+  }
+  return null;
+}
+
+export function isRejectedDecision(decision) {
+  return Boolean(
+    decision.reversal || REJECTED_PATTERN.test(decision.text || ''),
+  );
+}
+
+// issue: { key, summary, description, comments: [{ text }] }
+// decisions: output of extractDecisions across the project's issues.
+// Returns warnings sorted by overlap score, at most 3.
+export function decisionGuard(issue, decisions) {
+  const issueKeywords = new Set(
+    keywordsOf(
+      [
+        issue.summary || '',
+        issue.description || '',
+        ...(issue.comments || []).map((c) => c.text || ''),
+      ].join('\n'),
+    ),
+  );
+  if (issueKeywords.size === 0) return [];
+
+  const warnings = [];
+  for (const decision of decisions || []) {
+    if (!isRejectedDecision(decision)) continue;
+    // The issue that recorded the decision is not warned about itself.
+    if (decision.issueKey && decision.issueKey === issue.key) continue;
+
+    const phrase = rejectedPhraseOf(decision);
+    const targetKeywords = keywordsOf(phrase || decision.text);
+    if (targetKeywords.length < 2) continue;
+
+    const matched = targetKeywords.filter((w) => issueKeywords.has(w));
+    const score = matched.length / targetKeywords.length;
+    if (matched.length < 2 || score < 0.34) continue;
+
+    warnings.push({
+      decisionIssueKey: decision.issueKey || null,
+      decisionText: decision.text,
+      rejectedPhrase: phrase,
+      matchedKeywords: matched,
+      score: Math.round(score * 100) / 100,
+      created: decision.created || null,
+      message:
+        `This issue resembles a direction the team already turned away from: ` +
+        `"${phrase || decision.text}"` +
+        (decision.issueKey ? ` (recorded on ${decision.issueKey})` : '') +
+        `. Check the decision record before proceeding.`,
+    });
+  }
+
+  return warnings.sort((a, b) => b.score - a.score).slice(0, 3);
 }
 
 // --- Timeline ----------------------------------------------------------------
@@ -196,10 +431,33 @@ export function areaOf(issue) {
   return 'Uncategorized';
 }
 
-// Per-area assignee distribution. HHI is the sum of squared shares (0..1);
-// 1.0 means one person holds everything in the area.
+// Per-area knowledge distribution. Assignees carry weight 1 per issue;
+// comment authors carry COMMENT_WEIGHT per issue they commented on
+// (distinct per issue, assignee excluded — commenting on your own issue
+// is not extra knowledge). Reviewers and commenters are often where
+// area knowledge actually sits, but a comment is weaker evidence than
+// ownership, hence the low weight. HHI is the sum of squared weighted
+// shares (0..1); 1.0 means one person holds everything in the area.
+// Still an approximation: it cannot see reviews outside Jira, pairing,
+// or who truly knows an area.
+export const COMMENT_WEIGHT = 0.25;
+
 export function knowledgeConcentration(issues) {
   const areas = new Map();
+
+  const personIn = (bucket, name, accountId = null) => {
+    if (!bucket.people.has(name)) {
+      bucket.people.set(name, {
+        name,
+        accountId,
+        count: 0,
+        openCount: 0,
+        commentCount: 0,
+        weight: 0,
+      });
+    }
+    return bucket.people.get(name);
+  };
 
   for (const issue of issues) {
     const area = areaOf(issue);
@@ -210,26 +468,41 @@ export function knowledgeConcentration(issues) {
     bucket.issueCount += 1;
     if (issue.statusCategory !== 'done') bucket.openCount += 1;
     if (issue.assignee) {
-      const person = bucket.people.get(issue.assignee) || {
-        name: issue.assignee,
-        accountId: issue.assigneeAccountId || null,
-        count: 0,
-        openCount: 0,
-      };
+      const person = personIn(bucket, issue.assignee, issue.assigneeAccountId || null);
       person.count += 1;
+      person.weight += 1;
       if (issue.statusCategory !== 'done') person.openCount += 1;
-      bucket.people.set(issue.assignee, person);
+    }
+    const commenters = new Set(
+      (issue.comments || [])
+        .map((c) => c.author)
+        .filter((name) => name && name !== 'unknown' && name !== issue.assignee),
+    );
+    for (const name of commenters) {
+      const person = personIn(bucket, name);
+      person.commentCount += 1;
+      person.weight += COMMENT_WEIGHT;
     }
   }
 
   return [...areas.values()]
     .map((bucket) => {
-      const people = [...bucket.people.values()].sort((a, b) => b.count - a.count);
+      const people = [...bucket.people.values()]
+        .map((p) => ({ ...p, weight: Math.round(p.weight * 100) / 100 }))
+        .sort((a, b) => b.weight - a.weight || b.count - a.count);
       const assigned = people.reduce((sum, p) => sum + p.count, 0);
-      const hhi = assigned
-        ? people.reduce((sum, p) => sum + (p.count / assigned) ** 2, 0)
+      const totalWeight = people.reduce((sum, p) => sum + p.weight, 0);
+      const hhi = totalWeight
+        ? people.reduce((sum, p) => sum + (p.weight / totalWeight) ** 2, 0)
         : 0;
-      const top = people[0] || null;
+      const assignees = people.filter((p) => p.count > 0);
+      const top = assignees[0] || people[0] || null;
+      // Sole knowledge means one assignee holds the area and nobody else
+      // has a real foothold: a commenter on 2+ issues (weight >= 0.5)
+      // counts as a backup, a single drive-by comment does not.
+      const hasBackup = people.some(
+        (p) => p !== top && (p.count > 0 || p.weight >= 2 * COMMENT_WEIGHT),
+      );
       return {
         area: bucket.area,
         issueCount: bucket.issueCount,
@@ -237,8 +510,10 @@ export function knowledgeConcentration(issues) {
         people,
         assignedCount: assigned,
         hhi: Math.round(hhi * 100) / 100,
-        topShare: top && assigned ? Math.round((top.count / assigned) * 100) / 100 : 0,
-        soleKnower: people.length === 1 && assigned >= 2 ? top.name : null,
+        topShare:
+          top && totalWeight ? Math.round((top.weight / totalWeight) * 100) / 100 : 0,
+        soleKnower:
+          assignees.length === 1 && assigned >= 2 && !hasBackup ? top.name : null,
         // HHI is trivially 1.00 for a single assigned issue; only areas
         // with at least two assigned issues carry a real concentration
         // signal. Trivial areas sort last instead of shouting HHI 1.00.
@@ -251,6 +526,96 @@ export function knowledgeConcentration(issues) {
         b.hhi - a.hhi ||
         b.issueCount - a.issueCount,
     );
+}
+
+// --- Knowledge map (R&R) ---------------------------------------------------------
+//
+// The whole project's knowledge map: per area, who is primary, who is
+// backup, and whether the area is held by one person alone; per person,
+// which areas they hold and how much open work sits with them. Same
+// approximation as knowledgeConcentration: assignees weighted 1,
+// comment authors 0.25 per issue, not who truly knows an area. A backup
+// must hold assigned work or have commented on 2+ issues in the area;
+// a single comment makes a contributor, not a backup.
+export function knowledgeMap(issues) {
+  const concentration = knowledgeConcentration(issues);
+
+  const holderOf = (p) =>
+    p
+      ? {
+          name: p.name,
+          count: p.count,
+          openCount: p.openCount,
+          commentCount: p.commentCount,
+          weight: p.weight,
+        }
+      : null;
+
+  const areas = concentration.map((a) => {
+    const primary = a.people.find((p) => p.count > 0) || a.people[0] || null;
+    const backup =
+      a.people.find(
+        (p) =>
+          p !== primary && (p.count > 0 || p.weight >= 2 * COMMENT_WEIGHT),
+      ) || null;
+    return {
+      area: a.area,
+      issueCount: a.issueCount,
+      openCount: a.openCount,
+      hhi: a.hhi,
+      meaningful: a.meaningful,
+      primary: holderOf(primary),
+      backup: holderOf(backup),
+      soleKnower: a.soleKnower,
+      sole: Boolean(a.soleKnower),
+      // Matrix row: every holder with assigned count and comment signal.
+      holders: a.people.map(holderOf),
+    };
+  });
+
+  const peopleMap = new Map();
+  for (const a of areas) {
+    a.holders.forEach((holder) => {
+      if (!peopleMap.has(holder.name)) {
+        peopleMap.set(holder.name, {
+          name: holder.name,
+          areas: [],
+          soleAreaCount: 0,
+          issueCount: 0,
+          openIssueCount: 0,
+        });
+      }
+      const person = peopleMap.get(holder.name);
+      const role =
+        a.soleKnower === holder.name
+          ? 'sole'
+          : a.primary?.name === holder.name
+            ? 'primary'
+            : a.backup?.name === holder.name
+              ? 'backup'
+              : 'contributor';
+      person.areas.push({
+        area: a.area,
+        role,
+        count: holder.count,
+        openCount: holder.openCount,
+        commentCount: holder.commentCount,
+        weight: holder.weight,
+      });
+      if (role === 'sole') person.soleAreaCount += 1;
+      person.issueCount += holder.count;
+      person.openIssueCount += holder.openCount;
+    });
+  }
+
+  const people = [...peopleMap.values()].sort(
+    (a, b) =>
+      b.soleAreaCount - a.soleAreaCount ||
+      b.openIssueCount - a.openIssueCount ||
+      b.issueCount - a.issueCount,
+  );
+
+  return { areas, people };
 }
 
 // --- Leave simulator -----------------------------------------------------------
@@ -330,13 +695,27 @@ export function simulateLeave(issues, person, from, to) {
 
 // --- Summary -------------------------------------------------------------------
 
-export function summarizeBlackBox(issues) {
+// collection: optional { limit, truncated, total } from the collector,
+// so surfaces can say "based on the most recent N issues" instead of
+// silently presenting a window as the whole project.
+export function summarizeBlackBox(issues, collection = null) {
   const timeline = buildTimeline(issues);
   const concentration = knowledgeConcentration(issues);
   const count = (kind) => timeline.filter((e) => e.kind === kind).length;
+  const decisionCount = count('decision') + count('decision-reversal');
 
   return {
     issueCount: issues.length,
+    collection: collection
+      ? {
+          count: issues.length,
+          limit: collection.limit ?? null,
+          truncated: Boolean(collection.truncated),
+          total: collection.total ?? null,
+        }
+      : { count: issues.length, limit: null, truncated: false, total: null },
+    decisionCount,
+    hasDecisionRecords: decisionCount > 0,
     openCount: issues.filter((i) => i.statusCategory !== 'done').length,
     doneCount: issues.filter((i) => i.statusCategory === 'done').length,
     signals: {
@@ -352,6 +731,7 @@ export function summarizeBlackBox(issues) {
       .map((a) => ({ area: a.area, soleKnower: a.soleKnower, issueCount: a.issueCount })),
     timeline,
     concentration,
+    knowledgeMap: knowledgeMap(issues),
     people: [...new Set(issues.map((i) => i.assignee).filter(Boolean))].sort(),
   };
 }

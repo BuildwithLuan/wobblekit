@@ -6,8 +6,42 @@ const Resolver = ResolverModule?.default ?? ResolverModule;
 import api, { route } from '@forge/api';
 import { collectEvidence } from '../core/collect.js';
 import { evaluateEvidence } from '../core/evaluate.js';
-import { collectProjectIssues } from '../core/collectProject.js';
-import { summarizeBlackBox } from '../core/blackbox.js';
+import {
+  collectProjectIssues,
+  collectProjectIssuesWithMeta,
+  GUARD_MAX_ISSUES,
+} from '../core/collectProject.js';
+import {
+  decisionGuard,
+  extractDecisions,
+  summarizeBlackBox,
+} from '../core/blackbox.js';
+
+// Decision Guard: collect decision records from the project's recent
+// issues (a 50-issue window; the project page replays up to 100) and
+// check whether this issue resembles a rejected/reversed direction.
+// Degrades to no warnings on any failure — a missing warning must
+// never break the panel.
+export async function collectDecisionWarnings(evidence) {
+  if (!evidence.projectKey) return [];
+  try {
+    const issues = await collectProjectIssues(evidence.projectKey, {
+      limit: GUARD_MAX_ISSUES,
+    });
+    const decisions = issues.flatMap((i) => extractDecisions(i));
+    return decisionGuard(
+      {
+        key: evidence.issueKey,
+        summary: evidence.summary,
+        description: evidence.description,
+        comments: evidence.comments,
+      },
+      decisions,
+    );
+  } catch {
+    return [];
+  }
+}
 
 const resolver = new Resolver();
 
@@ -23,7 +57,8 @@ resolver.define('getReadiness', async (req) => {
   const issueKey = issueKeyFrom(req);
   if (!issueKey) return { error: 'Could not determine the current issue.' };
   const evidence = await collectEvidence(issueKey);
-  return { evidence, evaluation: evaluateEvidence(evidence) };
+  const decisionWarnings = await collectDecisionWarnings(evidence);
+  return { evidence, evaluation: evaluateEvidence(evidence), decisionWarnings };
 });
 
 async function findSubtaskIssueTypeId(projectKey) {
@@ -120,6 +155,7 @@ resolver.define('createEvidenceTasks', async (req) => {
     skipped,
     evidence: refreshed,
     evaluation: evaluateEvidence(refreshed),
+    decisionWarnings: await collectDecisionWarnings(refreshed),
   };
 });
 
@@ -133,11 +169,18 @@ resolver.define('getBlackBox', async (req) => {
   if (!projectKey) return { error: 'Could not determine the current project.' };
 
   try {
-    const issues = await collectProjectIssues(projectKey);
+    const collected = await collectProjectIssuesWithMeta(projectKey);
+    const { issues } = collected;
     return {
       projectKey,
-      summary: summarizeBlackBox(issues),
-      issues: issues.map(({ changelog, comments, description, ...rest }) => rest),
+      summary: summarizeBlackBox(issues, collected),
+      // Comment authors ride along (text stripped) so the client-side
+      // leave simulator sees the same comment-weighted knowledge
+      // signal as the server-side summary.
+      issues: issues.map(({ changelog, comments, description, ...rest }) => ({
+        ...rest,
+        comments: (comments || []).map((c) => ({ author: c.author })),
+      })),
     };
   } catch (error) {
     return { error: `Could not load WobbleKit for ${projectKey}: ${error.message}` };

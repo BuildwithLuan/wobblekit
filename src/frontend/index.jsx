@@ -57,7 +57,11 @@ const App = () => {
       if (result?.error) {
         setError(result.error);
       } else {
-        setData({ evidence: result.evidence, evaluation: result.evaluation });
+        setData({
+          evidence: result.evidence,
+          evaluation: result.evaluation,
+          decisionWarnings: result.decisionWarnings || [],
+        });
         const created = result.created?.length || 0;
         const skipped = result.skipped?.length || 0;
         setNotice(
@@ -103,6 +107,7 @@ const App = () => {
 
   const { evidence, evaluation } = data;
   const criteria = evidence.acceptanceCriteria || [];
+  const decisionWarnings = data.decisionWarnings || [];
 
   return (
     <Stack space="space.150">
@@ -118,6 +123,18 @@ const App = () => {
       <Text>
         <Strong>{evaluation.headline}</Strong>
       </Text>
+
+      {decisionWarnings.length > 0 && (
+        <SectionMessage appearance="warning" title="Decision Guard">
+          <Stack space="space.050">
+            {decisionWarnings.map((warning, index) => (
+              <Text key={index}>
+                {warning.message} Matched: {warning.matchedKeywords.join(', ')}.
+              </Text>
+            ))}
+          </Stack>
+        </SectionMessage>
+      )}
 
       <Stack space="space.050">
         {evaluation.signals.map((signal) => (

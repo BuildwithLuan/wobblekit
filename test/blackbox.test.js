@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {
   areaOf,
   buildTimeline,
+  decisionGuard,
   extractDecisions,
   knowledgeConcentration,
+  knowledgeMap,
   simulateLeave,
   summarizeBlackBox,
 } from '../src/core/blackbox.js';
@@ -213,4 +215,306 @@ test('single-issue areas are not meaningful and sort after real ones', () => {
   const lonely = areas.find((a) => a.area === 'lonely');
   assert.equal(lonely.meaningful, false);
   assert.equal(lonely.soleKnower, null);
+});
+
+test('decisionGuard warns when an issue resembles a rejected direction', () => {
+  const decisions = extractDecisions(
+    issue({
+      key: 'BB-10',
+      comments: [
+        {
+          author: 'PM',
+          created: '2026-10-05T09:00:00.000Z',
+          text: 'Decision: use the new gateway instead of staying on the old gateway. This supersedes the October call.',
+        },
+      ],
+    }),
+  );
+  const warnings = decisionGuard(
+    issue({
+      key: 'BB-20',
+      summary: 'Staying on the old gateway for checkout',
+      description: 'Keep the old gateway and delay the migration.',
+      comments: [],
+    }),
+    decisions,
+  );
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].decisionIssueKey, 'BB-10');
+  assert.ok(warnings[0].matchedKeywords.includes('gateway'));
+  assert.match(warnings[0].message, /turned away from/);
+});
+
+test('decisionGuard stays quiet for unrelated issues and self-decisions', () => {
+  const decisions = extractDecisions(
+    issue({
+      key: 'BB-10',
+      comments: [
+        {
+          author: 'PM',
+          created: '2026-10-05T09:00:00.000Z',
+          text: 'Decision: use the new gateway instead of staying on the old gateway.',
+        },
+      ],
+    }),
+  );
+  // Unrelated topic: no keyword overlap with the rejected direction.
+  assert.deepEqual(
+    decisionGuard(
+      issue({
+        key: 'BB-21',
+        summary: 'Onboarding docs refresh',
+        description: 'Update the welcome guide screenshots.',
+        comments: [],
+      }),
+      decisions,
+    ),
+    [],
+  );
+  // The issue that recorded the decision is not warned about itself.
+  assert.deepEqual(
+    decisionGuard(
+      issue({
+        key: 'BB-10',
+        summary: 'Staying on the old gateway',
+        description: 'old gateway',
+        comments: [],
+      }),
+      decisions,
+    ),
+    [],
+  );
+  // Plain (non-rejected) decisions never warn.
+  const plain = extractDecisions(
+    issue({ key: 'BB-11', description: 'Decision: ship the old gateway behind a flag.' }),
+  );
+  assert.deepEqual(
+    decisionGuard(
+      issue({ key: 'BB-22', summary: 'Old gateway flag', description: '', comments: [] }),
+      plain,
+    ),
+    [],
+  );
+});
+
+test('decisionGuard warns on the real MOBL anaphoric reversal shape', () => {
+  // Verbatim shape from the MOBL demo project: the rejected direction
+  // is named anaphorically ("the old one") and a later clause dates
+  // the superseded decision ("the October decision to stay"). The
+  // guard must resolve "one" to "gateway", not match on "October".
+  const decisions = extractDecisions(
+    issue({
+      key: 'MOBL-62',
+      summary: 'Migrate to new payment gateway',
+      description: 'Decision: use the new gateway for all checkout traffic.',
+      comments: [
+        {
+          author: 'PM',
+          created: '2026-12-15T09:17:10.000Z',
+          text: 'Decision: use the new gateway instead of the old one. This supersedes the October decision to stay.',
+        },
+      ],
+    }),
+  );
+  const warnings = decisionGuard(
+    issue({
+      key: 'MOBL-67',
+      summary: 'Keep checkout traffic on the old gateway for stability',
+      description:
+        'Proposal: stay on the old gateway instead of migrating, to avoid checkout risk this quarter.',
+      comments: [],
+    }),
+    decisions,
+  );
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].decisionIssueKey, 'MOBL-62');
+  assert.ok(warnings[0].matchedKeywords.includes('old'));
+  assert.ok(warnings[0].matchedKeywords.includes('gateway'));
+
+  // Unrelated issue stays quiet.
+  assert.deepEqual(
+    decisionGuard(
+      issue({
+        key: 'MOBL-60',
+        summary: 'Update onboarding docs',
+        description: 'Refresh the onboarding guide for new team members.',
+        comments: [],
+      }),
+      decisions,
+    ),
+    [],
+  );
+  // The adopted direction must not warn: "new gateway" is what the
+  // team chose, and old/new is the discriminating word.
+  assert.deepEqual(
+    decisionGuard(
+      issue({
+        key: 'MOBL-68',
+        summary: 'Route checkout traffic to the new gateway',
+        description: 'Move all checkout traffic onto the new gateway.',
+        comments: [],
+      }),
+      decisions,
+    ),
+    [],
+  );
+});
+
+test('knowledgeMap gives primary, backup, sole areas, and per-person R&R', () => {
+  const issues = [
+    issue({ key: 'BB-1', assignee: 'Ana' }),
+    issue({ key: 'BB-2', assignee: 'Ana' }),
+    issue({ key: 'BB-3', assignee: 'Ben' }),
+    issue({ key: 'BB-4', assignee: 'Ben', components: ['docs'] }),
+    issue({ key: 'BB-5', assignee: 'Ben', components: ['docs'], statusCategory: 'done', statusName: 'Done' }),
+    issue({ key: 'BB-6', assignee: 'Cid', components: ['infra'] }),
+    issue({ key: 'BB-7', assignee: 'Cid', components: ['infra'] }),
+  ];
+  const map = knowledgeMap(issues);
+
+  const payments = map.areas.find((a) => a.area === 'payments');
+  assert.equal(payments.primary.name, 'Ana');
+  assert.equal(payments.backup.name, 'Ben');
+  assert.equal(payments.sole, false);
+  assert.equal(payments.issueCount, 3);
+  assert.equal(payments.openCount, 3);
+
+  const docs = map.areas.find((a) => a.area === 'docs');
+  assert.equal(docs.primary.name, 'Ben');
+  assert.equal(docs.backup, null);
+  assert.equal(docs.soleKnower, 'Ben');
+  assert.equal(docs.openCount, 1);
+
+  const ben = map.people.find((p) => p.name === 'Ben');
+  assert.equal(ben.soleAreaCount, 1);
+  assert.equal(ben.openIssueCount, 2);
+  assert.ok(ben.areas.some((x) => x.area === 'docs' && x.role === 'sole'));
+  assert.ok(ben.areas.some((x) => x.area === 'payments' && x.role === 'backup'));
+
+  const ana = map.people.find((p) => p.name === 'Ana');
+  assert.equal(ana.soleAreaCount, 0);
+  assert.ok(ana.areas.some((x) => x.area === 'payments' && x.role === 'primary'));
+});
+
+test('extractDecisions catches plain decision language with a direction', () => {
+  const decisions = extractDecisions(
+    issue({
+      comments: [
+        { author: 'PM', created: '2026-11-05T09:00:00.000Z', text: 'We decided to migrate checkout to the new gateway.' },
+        { author: 'PM', created: '2026-11-06T09:00:00.000Z', text: 'Agreed to keep the retry queue on Postgres for now.' },
+        { author: 'Ana', created: '2026-11-07T09:00:00.000Z', text: "We're going with the hosted search service." },
+        { author: 'Ana', created: '2026-11-08T09:00:00.000Z', text: 'Chosen approach is a feature flag rollout.' },
+        { author: 'PM', created: '2026-11-09T09:00:00.000Z', text: '새 게이트웨이로 가기로 결정했다.' },
+      ],
+    }),
+  );
+  assert.equal(decisions.length, 5);
+  assert.ok(decisions.every((d) => d.unmarked && d.pattern === 'decision-language'));
+  assert.ok(decisions.every((d) => !d.reversal));
+});
+
+test('extractDecisions rejects questions, proposals, and process talk', () => {
+  const decisions = extractDecisions(
+    issue({
+      description: 'Proposal: we decided to evaluate the new gateway next sprint.',
+      comments: [
+        { author: 'PM', created: '2026-11-05T09:00:00.000Z', text: 'Should we go with the new gateway?' },
+        { author: 'PM', created: '2026-11-06T09:00:00.000Z', text: 'We decided to discuss the gateway options tomorrow.' },
+        { author: 'Ana', created: '2026-11-07T09:00:00.000Z', text: 'Going with the flow on this one.' },
+        { author: 'Ana', created: '2026-11-08T09:00:00.000Z', text: 'Maybe we agreed to something earlier, not sure.' },
+        { author: 'Ana', created: '2026-11-09T09:00:00.000Z', text: 'Looks good, ship it.' },
+      ],
+    }),
+  );
+  assert.deepEqual(decisions, []);
+});
+
+test('extractDecisions catches unmarked reversal language and feeds the guard', () => {
+  const decisions = extractDecisions(
+    issue({
+      key: 'BB-30',
+      comments: [
+        {
+          author: 'PM',
+          created: '2026-11-10T09:00:00.000Z',
+          text: 'We decided not to stay on the old gateway. Dropping the legacy checkout path in favor of the new one.',
+        },
+      ],
+    }),
+  );
+  assert.ok(decisions.length >= 1);
+  assert.ok(decisions.some((d) => d.reversal));
+
+  const warnings = decisionGuard(
+    issue({
+      key: 'BB-31',
+      summary: 'Stay on the old gateway for checkout',
+      description: 'Keep the old gateway running another quarter.',
+      comments: [],
+    }),
+    decisions,
+  );
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].decisionIssueKey, 'BB-30');
+});
+
+test('comment authorship adds low-weight knowledge signal', () => {
+  const comment = (author) => [{ author, created: '2026-11-05T09:00:00.000Z', text: 'note' }];
+  const issues = [
+    issue({ key: 'BB-1', assignee: 'Ana', comments: comment('Ben') }),
+    issue({ key: 'BB-2', assignee: 'Ana', comments: comment('Ben') }),
+    issue({ key: 'BB-3', assignee: 'Ana', comments: comment('Ana') }),
+  ];
+  const payments = knowledgeConcentration(issues).find((a) => a.area === 'payments');
+  const ben = payments.people.find((p) => p.name === 'Ben');
+  const ana = payments.people.find((p) => p.name === 'Ana');
+  assert.equal(ana.weight, 3);
+  assert.equal(ana.commentCount, 0); // own-issue comments add nothing
+  assert.equal(ben.count, 0);
+  assert.equal(ben.commentCount, 2);
+  assert.equal(ben.weight, 0.5);
+  // Ben commented on 2 issues: a real foothold, so no longer sole.
+  assert.equal(payments.soleKnower, null);
+  assert.ok(payments.hhi < 1);
+
+  const map = knowledgeMap(issues);
+  const area = map.areas.find((a) => a.area === 'payments');
+  assert.equal(area.primary.name, 'Ana');
+  assert.equal(area.backup.name, 'Ben');
+  const benMap = map.people.find((p) => p.name === 'Ben');
+  assert.ok(benMap.areas.some((x) => x.area === 'payments' && x.role === 'backup'));
+});
+
+test('a single drive-by comment does not break sole knowledge', () => {
+  const issues = [
+    issue({
+      key: 'BB-1',
+      assignee: 'Ana',
+      comments: [{ author: 'Ben', created: '2026-11-05T09:00:00.000Z', text: 'nice' }],
+    }),
+    issue({ key: 'BB-2', assignee: 'Ana' }),
+  ];
+  const payments = knowledgeConcentration(issues).find((a) => a.area === 'payments');
+  assert.equal(payments.soleKnower, 'Ana');
+  const area = knowledgeMap(issues).areas.find((a) => a.area === 'payments');
+  assert.equal(area.backup, null);
+  assert.equal(area.sole, true);
+});
+
+test('summarizeBlackBox reports decision records and collection window', () => {
+  const empty = summarizeBlackBox([issue({ key: 'BB-1' })], {
+    limit: 100,
+    truncated: true,
+    total: 240,
+  });
+  assert.equal(empty.decisionCount, 0);
+  assert.equal(empty.hasDecisionRecords, false);
+  assert.deepEqual(empty.collection, { count: 1, limit: 100, truncated: true, total: 240 });
+
+  const withDecision = summarizeBlackBox([
+    issue({ key: 'BB-1', description: 'We decided to migrate checkout to the new gateway.' }),
+  ]);
+  assert.equal(withDecision.decisionCount, 1);
+  assert.equal(withDecision.hasDecisionRecords, true);
+  assert.equal(withDecision.collection.truncated, false);
 });

@@ -28,6 +28,7 @@ modules:
       actions:
         - get-evidence-bundle
         - get-project-blackbox
+        - verify-citations
   # Codegeist "Best app with Atlassian MCP" bonus: exposes the same actions
   # as MCP tools for Rovo Studio custom agents and third-party MCP clients.
   # This block is self-contained — deleting it (and app.rovo below) removes
@@ -38,6 +39,7 @@ modules:
       tools:
         - get-evidence-bundle
         - get-project-blackbox
+        - verify-citations
   action:
     - key: get-evidence-bundle
       name: Get evidence bundle
@@ -69,13 +71,60 @@ modules:
           type: string
           required: true
           description: "The Jira project key to replay, for example MOBL."
+    - key: verify-citations
+      name: Verify citations
+      function: verifyCitations
+      actionVerb: GET
+      description: >
+        Checks a narrative draft against the citation set of the bundle it
+        cites, recomputed from Jira. Reports unknown IDs, uncited key
+        signals, and mismatched dates or issue keys. Call before answering.
+      inputs:
+        narrative:
+          title: Narrative draft
+          type: string
+          required: true
+          description: "The full draft answer, with citation IDs inline, for example [sig-3] or [verdict-1]."
+        projectKey:
+          title: Jira project key
+          type: string
+          required: false
+          description: "Project key when verifying a replay draft from get-project-blackbox, for example MOBL."
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: false
+          description: "Issue key when verifying an evidence draft from get-evidence-bundle, for example MOBL-58."
+        citationIds:
+          title: Citation IDs used
+          type: string
+          required: false
+          description: "Optional comma-separated citation IDs used in the draft, if not all are inline."
+  # ProveDone workflow gate (Preview): function-based validator, no
+  # configuration UI, so no manage:jira-configuration scope. An admin adds
+  # it to a Done transition in a company-managed project; it blocks the
+  # transition while the ProveDone verdict is Contradicted or Not ready.
+  # It does nothing until an admin attaches it — installing the app alone
+  # does not enable the gate.
+  jira:workflowValidator:
+    - key: provedone-gate
+      name: WobbleKit ProveDone gate
+      description: >-
+        Blocks a transition to Done while the ProveDone evidence verdict is
+        Contradicted or Not ready (open subtasks or unresolved blockers).
+        Proven and Claimed only verdicts pass.
+      function: validateDoneTransition
   function:
     - key: resolver
       handler: index.handler
+    - key: validateDoneTransition
+      handler: validator.validateDoneTransition
     - key: getEvidenceBundle
       handler: actions.getEvidenceBundle
     - key: getProjectBlackBox
       handler: actions.getProjectBlackBox
+    - key: verifyCitations
+      handler: actions.verifyCitationsAction
 resources:
   - key: main
     path: src/frontend/index.jsx
