@@ -87,7 +87,7 @@ feature of a healthy team; this makes it safe to take.
 
 ## Install (judges)
 
-1. Open the installation link from the Devpost submission and install
+1. Open the [WobbleKit installation link](https://developer.atlassian.com/console/install/f158565e-7c58-4ddc-87a1-ee25bc1d9647?signature=AYABeLw1TjQ0NThlNjVlLTdjNTgtNGRkYy04N2ExLWVlMjViYzFkOTY0Nw==&product=jira) and install
    **WobbleKit** into a Jira Cloud site where Rovo is enabled.
    You must be a site admin to install.
 2. Open any software project and choose **WobbleKit** from the
