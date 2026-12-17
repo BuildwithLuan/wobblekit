@@ -25,6 +25,7 @@ function normalizeIssue(issue) {
   const fields = issue.fields || {};
   const comments = (fields.comment?.comments || []).slice(-10).map((c) => ({
     author: c.author?.displayName || 'unknown',
+    authorAccountType: c.author?.accountType || null,
     created: c.created || null,
     text: adfToPlainText(c.body).slice(0, MAX_COMMENT_CHARS),
   }));

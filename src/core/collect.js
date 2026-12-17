@@ -162,6 +162,7 @@ export async function collectEvidence(issueKey, client = 'asUser') {
   const comments = (commentsRaw.comments || []).slice(0, MAX_COMMENTS).map((c) => ({
     author: c.author?.displayName || 'unknown',
     authorAccountId: c.author?.accountId || null,
+    authorAccountType: c.author?.accountType || null,
     created: c.created || null,
     text: adfToPlainText(c.body).slice(0, MAX_COMMENT_CHARS),
   }));

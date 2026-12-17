@@ -510,6 +510,19 @@ export function areaOf(issue) {
 // or who truly knows an area.
 export const COMMENT_WEIGHT = 0.25;
 
+// Bot/app accounts (Automation for Jira and friends) comment on issues
+// without holding knowledge. Counting them invents a backup who does
+// not exist, so their comments carry no knowledge signal. Jira marks
+// app users with accountType "app"; when that is missing (older
+// payloads, stripped client data) fall back to known bot name shapes.
+const BOT_NAME =
+  /automation for jira|jira automation|^\s*automation\b|\[bot\]|\(bot\)|\bbot\s*$|\b(bot|automation|integration|webhook)\s+(user|account)\b/i;
+
+export function isBotAccount(name, accountType = null) {
+  if (accountType && String(accountType).toLowerCase() === 'app') return true;
+  return Boolean(name && BOT_NAME.test(name));
+}
+
 export function knowledgeConcentration(issues) {
   const areas = new Map();
 
@@ -543,6 +556,7 @@ export function knowledgeConcentration(issues) {
     }
     const commenters = new Set(
       (issue.comments || [])
+        .filter((c) => !isBotAccount(c.author, c.authorAccountType))
         .map((c) => c.author)
         .filter((name) => name && name !== 'unknown' && name !== issue.assignee),
     );

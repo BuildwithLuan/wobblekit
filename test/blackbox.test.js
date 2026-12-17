@@ -5,6 +5,7 @@ import {
   buildTimeline,
   decisionGuard,
   extractDecisions,
+  isBotAccount,
   knowledgeConcentration,
   knowledgeMap,
   simulateLeave,
@@ -597,4 +598,30 @@ test('decisionGuard ignores unconfirmed reversal records', () => {
     ],
   );
   assert.deepEqual(warnings, []);
+});
+
+test('bot and app commenters carry no knowledge signal', () => {
+  assert.equal(isBotAccount('Automation for Jira', null), true);
+  assert.equal(isBotAccount('Some App', 'app'), true);
+  assert.equal(isBotAccount('deploy[bot]', null), true);
+  assert.equal(isBotAccount('Ben', 'atlassian'), false);
+  assert.equal(isBotAccount('Ana', null), false);
+
+  const botComment = (author, authorAccountType = null) => [
+    { author, authorAccountType, created: '2026-11-05T09:00:00.000Z', text: 'auto' },
+  ];
+  const issues = [
+    issue({ key: 'BB-1', assignee: 'Ana', comments: botComment('Automation for Jira') }),
+    issue({ key: 'BB-2', assignee: 'Ana', comments: botComment('Automation for Jira') }),
+    issue({ key: 'BB-3', assignee: 'Ana', comments: botComment('Helper App', 'app') }),
+    issue({ key: 'BB-4', assignee: 'Ana', comments: botComment('Helper App', 'app') }),
+  ];
+  const payments = knowledgeConcentration(issues).find((a) => a.area === 'payments');
+  // Bots commenting on 2+ issues must not invent a backup.
+  assert.equal(payments.soleKnower, 'Ana');
+  assert.equal(payments.people.length, 1);
+  const map = knowledgeMap(issues);
+  const area = map.areas.find((a) => a.area === 'payments');
+  assert.equal(area.backup, null);
+  assert.ok(!map.people.some((p) => /automation|helper/i.test(p.name)));
 });

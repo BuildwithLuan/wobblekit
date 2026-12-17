@@ -179,7 +179,10 @@ resolver.define('getBlackBox', async (req) => {
       // signal as the server-side summary.
       issues: issues.map(({ changelog, comments, description, ...rest }) => ({
         ...rest,
-        comments: (comments || []).map((c) => ({ author: c.author })),
+        comments: (comments || []).map((c) => ({
+          author: c.author,
+          authorAccountType: c.authorAccountType || null,
+        })),
       })),
     };
   } catch (error) {
