@@ -39,6 +39,10 @@ Rules you must not break:
   [verdict-1], [sig-2], [guard-1], [area-1]. The bundle's `citations` list
   is the complete set of facts you may state. A fact with no citation ID
   does not go in the answer; drop it yourself rather than asserting it.
+- A sentence citing [verdict-1] must name the verdict exactly as the
+  bundle states it (Proven / Claimed only / Contradicted / Not ready,
+  in English even inside a Korean sentence), stated positively. Never
+  flip it, negate it, or paraphrase it as merely "done".
 - Never invent facts that are not in the evidence bundle.
 - A link existing is not the same as its contents being verified. Say
   "linked, contents not verified" unless the bundle proves more.

@@ -50,12 +50,40 @@ const DECISION_LANGUAGE = [
 ];
 
 // Reversal language without a marker. Same direction requirement.
+//
+// External review, 2026-12-17: weak reversal verbs alone invented
+// decision reversals out of ordinary work — "Reverted the typo fix"
+// and "abandoned cart email" became key timeline signals and fed the
+// guard. A reversal now needs decision context: either the verb is
+// inherently about a decision (supersede, changed our mind, dropping
+// X in favour of Y, 철회/번복), the line names a decision object
+// (approach, migration, gateway, ...), or the same issue already has
+// a decision record the reversal can attach to. Code-maintenance and
+// marketing phrases are excluded outright.
 const REVERSAL_LANGUAGE = [
   /\b(?:supersed\w*|revert\w*|rolling back|rolled back|backing out of|abandon\w*|dropping|changed our mind(?: about)?|change of direction(?: from| away from)?)\b\s*(?:the\s+|to\s+|from\s+)?(.+)$/i,
   /\binstead of\s+(.+)$/i,
   /\bno longer\s+(?:using|going with|staying on|keeping)\s+(.+)$/i,
   /(.+?)(?:을|를)\s*(?:철회|번복)(?:했|하였|함|합니다)/,
 ];
+
+const NOT_A_REVERSAL =
+  /\b(?:typo|spelling|commit|pull request|merge conflict|hotfix|cherry[- ]?pick)\b|\bPR\s*#?\d|\babandoned\s+(?:cart|checkout|basket)\b|\bcart abandonment\b/i;
+
+const INHERENT_REVERSAL =
+  /\b(?:supersed\w*|changed our mind|change of direction|backing out of|decided not to|no longer\s+(?:using|going with|staying on|keeping))\b|\bdropping\b.+\bin favou?r of\b|철회|번복/i;
+
+const DECISION_CONTEXT =
+  /\b(?:decision|decided|agreed|approach|plan|direction|design|architecture|strategy|migration|policy|vendor|platform|stack|framework|library|database|gateway|service|api|model|workflow|process|rollout|adoption)\b|결정|방향|방식|계획|설계|게이트웨이|서비스|플랫폼|데이터베이스|아키텍처|마이그레이션|벤더|라이브러리|프레임워크/i;
+
+function isConfirmedReversal(line, issueHasDecisionRecord) {
+  if (NOT_A_REVERSAL.test(line)) return false;
+  return (
+    INHERENT_REVERSAL.test(line) ||
+    DECISION_CONTEXT.test(line) ||
+    Boolean(issueHasDecisionRecord)
+  );
+}
 
 // Lines that talk *about* deciding are not decisions: questions,
 // proposals, and hedges must never become decision records.
@@ -122,11 +150,31 @@ export function extractDecisions(issue) {
     });
   };
 
+  // A weak reversal verb ("reverted the checkout change") only counts
+  // when the issue already carries a decision record it can attach to.
+  const issueHasDecisionRecord = sources.some((source) => {
+    if (DECISION_PATTERN.test(source.text)) return true;
+    return source.text.split('\n').some((rawLine) => {
+      const line = rawLine.trim();
+      if (!line || NOT_A_DECISION.test(line)) return false;
+      return DECISION_LANGUAGE.some((pattern) => {
+        const m = line.match(pattern);
+        return m && hasDirection(m[1], line);
+      });
+    });
+  });
+
   for (const source of sources) {
     const explicit = source.text.match(DECISION_PATTERN);
     if (explicit) {
+      // The marker itself is decision context, but reversal language
+      // elsewhere in the comment ("Reverted the typo fix" under a
+      // Decision:) must not flip this record into a reversal.
+      const reversal =
+        REVERSAL_PATTERN.test(explicit[1]) && !NOT_A_REVERSAL.test(explicit[1]);
       push(source, explicit[1], {
-        reversal: REVERSAL_PATTERN.test(source.text),
+        reversal,
+        reversalConfirmed: reversal,
         pattern: 'explicit',
       });
       continue;
@@ -144,8 +192,17 @@ export function extractDecisions(issue) {
       let matched = false;
       for (const pattern of REVERSAL_LANGUAGE) {
         const m = line.match(pattern);
-        if (m && hasDirection(m[1], line)) {
-          push(source, line, { reversal: true, unmarked: true, pattern: 'reversal-language' });
+        if (
+          m &&
+          hasDirection(m[1], line) &&
+          isConfirmedReversal(line, issueHasDecisionRecord)
+        ) {
+          push(source, line, {
+            reversal: true,
+            reversalConfirmed: true,
+            unmarked: true,
+            pattern: 'reversal-language',
+          });
           matched = true;
           break;
         }
@@ -157,8 +214,11 @@ export function extractDecisions(issue) {
       for (const pattern of DECISION_LANGUAGE) {
         const m = line.match(pattern);
         if (m && hasDirection(m[1], line)) {
+          const reversal =
+            REVERSAL_PATTERN.test(line) && !NOT_A_REVERSAL.test(line);
           push(source, line, {
-            reversal: REVERSAL_PATTERN.test(line),
+            reversal,
+            reversalConfirmed: reversal,
             unmarked: true,
             pattern: 'decision-language',
           });
@@ -253,9 +313,17 @@ export function rejectedPhraseOf(decision) {
 }
 
 export function isRejectedDecision(decision) {
-  return Boolean(
-    decision.reversal || REJECTED_PATTERN.test(decision.text || ''),
-  );
+  // Guard warnings only come from confirmed reversals: an unmarked
+  // reversal record that never passed the decision-context gate, or
+  // ordinary code/marketing language, must not warn anyone.
+  if (decision.reversal) {
+    if (NOT_A_REVERSAL.test(decision.text || '')) return false;
+    if (decision.pattern === 'reversal-language' && !decision.reversalConfirmed) {
+      return false;
+    }
+    return true;
+  }
+  return REJECTED_PATTERN.test(decision.text || '');
 }
 
 // issue: { key, summary, description, comments: [{ text }] }

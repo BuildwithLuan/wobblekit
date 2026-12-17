@@ -43,8 +43,9 @@ export function evidenceCitations({ issueKey, evaluation, decisionWarnings }) {
   citations.push({
     id: 'verdict-1',
     kind: 'verdict',
+    verdict: evaluation.verdict,
     issueKey: issueKey || null,
-    issueKeys: issueKey ? [issueKey] : [],
+    issueKeys: [...new Set([issueKey, ...issueKeysIn(evaluation.headline)].filter(Boolean))],
     date: null,
     key: true,
     summary: `${evaluation.verdict}: ${evaluation.headline}`,
@@ -161,6 +162,12 @@ const KEYWORD_STOPWORDS = new Set([
   // particular and must not count as content overlap.
   'added', 'scope', 'moved', 'issue', 'issues', 'project', 'team',
   'signal', 'signals', 'recorded', 'summary', 'added to',
+  // Verdict/status vocabulary: "done" alone once let a sentence that
+  // flipped the verdict ("MOBL-58 is Proven and done") pass against a
+  // Contradicted summary. Verdict names are checked separately and
+  // exactly; they must never count as content overlap either.
+  'done', 'complete', 'completed', 'verdict', 'proven', 'claimed',
+  'contradicted', 'ready', 'status', 'state', 'marked', 'still',
 ]);
 
 function stem(word) {
@@ -221,6 +228,88 @@ function sentencesOf(narrative) {
     .flatMap((line) => line.split(/(?<=[.!?])\s+/))
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+// --- Verdict claims ------------------------------------------------------------
+//
+// Keyword overlap cannot judge a verdict claim: "MOBL-58 is Proven and
+// done [verdict-1]" shares vocabulary with a Contradicted summary while
+// stating the opposite conclusion. A sentence citing a verdict must
+// therefore name the verdict exactly — in English, even inside a Korean
+// sentence — and must not negate it. Stating a different verdict name,
+// negating the real one, or omitting the name are all mismatches. The
+// agent is told to state the actual verdict positively.
+
+const VERDICT_NAMES = ['Proven', 'Claimed only', 'Contradicted', 'Not ready'];
+
+function actualVerdictOf(citation) {
+  if (citation.verdict) return citation.verdict;
+  // Citations rebuilt elsewhere may only carry the summary, whose
+  // prefix is the verdict name ("Contradicted: Marked Done, ...").
+  const prefix = String(citation.summary || '').split(':')[0].trim();
+  return VERDICT_NAMES.find((v) => v.toLowerCase() === prefix.toLowerCase()) || null;
+}
+
+function verdictMentions(sentence) {
+  const mentions = [];
+  for (const name of VERDICT_NAMES) {
+    const pattern = new RegExp(`\\b${name.replace(' ', '\\s+')}\\b`, 'gi');
+    for (const match of sentence.matchAll(pattern)) {
+      const before = sentence.slice(Math.max(0, match.index - 24), match.index);
+      const after = sentence.slice(match.index + match[0].length, match.index + match[0].length + 16);
+      const negated =
+        /\b(?:not|never|no longer|isn'?t|aren'?t|wasn'?t|weren'?t)\s+(?:\w+\s+)?$/i.test(before) ||
+        /^\s*(?:가|이|은|는)?\s*(?:아니|아님)/.test(after);
+      mentions.push({ name, negated });
+    }
+  }
+  return mentions;
+}
+
+function verdictProblems(sentence, citation) {
+  const actual = actualVerdictOf(citation);
+  if (!actual) return [];
+  const mentions = verdictMentions(sentence);
+  const problems = [];
+  const positiveActual = mentions.some((m) => m.name === actual && !m.negated);
+  for (const mention of mentions) {
+    if (mention.name === actual && mention.negated) {
+      problems.push(
+        `Sentence negates the actual verdict "${actual}" cited as [${citation.id}]; state the verdict positively`,
+      );
+    } else if (mention.name !== actual && !mention.negated) {
+      problems.push(
+        `Sentence states verdict "${mention.name}" but [${citation.id}] is "${actual}": "${citation.summary}"`,
+      );
+    }
+  }
+  if (!positiveActual && problems.length === 0) {
+    problems.push(
+      `Sentence cites verdict [${citation.id}] without naming it; state the actual verdict "${actual}" (English verdict name, even in a Korean sentence)`,
+    );
+  }
+  return problems;
+}
+
+// Person-name swaps ("sole knowledge held by Mitch Davis" when the
+// summary names Yeonwoong Kim) share every other keyword with the
+// summary, so overlap passes them. A capitalised two-word name in a
+// single-citation sentence that appears nowhere in the summary, while
+// the summary itself names someone, is a mismatch.
+function nameProblems(sentence, citation) {
+  const namePattern = /\b[A-Z][a-z]+ [A-Z][a-z]+\b/g;
+  const summaryNames = String(citation.summary || '').match(namePattern) || [];
+  if (summaryNames.length === 0) return [];
+  const problems = [];
+  for (const name of sentence.match(namePattern) || []) {
+    if (VERDICT_NAMES.includes(name)) continue;
+    if (!String(citation.summary).includes(name)) {
+      problems.push(
+        `Sentence names "${name}" but [${citation.id}] summary names ${summaryNames.join(', ')}: "${citation.summary}"`,
+      );
+    }
+  }
+  return problems;
 }
 
 // narrative: the agent's draft, with citation IDs inline like [sig-3].
@@ -296,9 +385,27 @@ export function verifyCitations({ narrative, citationIds, citations }) {
       }
     }
 
+    // Verdict claims are checked exactly, whatever else the sentence
+    // states: a flipped or negated verdict is the conclusion changing.
+    for (const id of citedHere) {
+      const citation = byId.get(id);
+      if (citation.kind !== 'verdict') continue;
+      for (const problem of verdictProblems(sentence, citation)) {
+        mismatches.push({ citationIds: [id], problem, sentence: sentence.slice(0, 200) });
+      }
+    }
+
     // Content check: a dated/keyed factual claim leaning on a single
-    // citation must share at least one content keyword with that
-    // citation's summary, or it is describing a different signal.
+    // citation must share content keywords with that citation's
+    // summary, or it is describing a different signal. One shared word
+    // is not enough for a sentence with real content — generic words
+    // are stopwords, and a longer claim needs at least two ties.
+    if (citedHere.length === 1) {
+      const citation = byId.get(citedHere[0]);
+      for (const problem of nameProblems(sentence, citation)) {
+        mismatches.push({ citationIds: citedHere, problem, sentence: sentence.slice(0, 200) });
+      }
+    }
     if (citedHere.length === 1 && (dates.length > 0 || keys.length > 0)) {
       const citation = byId.get(citedHere[0]);
       const summaryKeywords = contentKeywords(citation.summary);
@@ -307,17 +414,23 @@ export function verifyCitations({ narrative, citationIds, citations }) {
       const summaryHangul = /[가-힣]/.test(citation.summary || '');
       const latinSentenceKeywords = [...sentenceKeywords].filter((w) => /^[a-z0-9]+$/.test(w));
       const crossScript = sentenceHangul && !summaryHangul && latinSentenceKeywords.length === 0;
-      if (
-        !crossScript &&
-        summaryKeywords.size >= 2 &&
-        sentenceKeywords.size >= 2 &&
-        ![...summaryKeywords].some((w) => sentenceKeywords.has(w))
-      ) {
+      const overlap = [...summaryKeywords].filter((w) => sentenceKeywords.has(w)).length;
+      const required = sentenceKeywords.size >= 4 ? 2 : 1;
+      // A verdict sentence naming the exact verdict is already checked
+      // precisely above; its content keywords may legitimately be only
+      // the verdict name itself.
+      const exactVerdict =
+        citation.kind === 'verdict' &&
+        verdictMentions(sentence).some(
+          (m) => m.name === actualVerdictOf(citation) && !m.negated,
+        );
+      if (!crossScript && !exactVerdict && summaryKeywords.size >= 2 && overlap < required) {
         mismatches.push({
           citationIds: citedHere,
           problem:
             `Citation [${citedHere[0]}] summary ("${String(citation.summary).slice(0, 120)}") ` +
-            `shares no content keywords with this sentence; the claim may describe a different signal`,
+            `shares ${overlap} content keyword(s) with this sentence (needs ${required}); ` +
+            `the claim may describe a different signal`,
           sentence: sentence.slice(0, 200),
         });
       }
@@ -339,6 +452,6 @@ export function verifyCitations({ narrative, citationIds, citations }) {
     uncitedFactClaims,
     instruction: ok
       ? 'Every factual claim is backed by a citation that exists. The draft may be sent as written.'
-      : 'Fix the draft before sending: drop claims citing unknown IDs, cite or remove uncited factual claims, correct mismatched dates/issue keys, and include the uncited key signals. Then verify again.',
+      : 'Fix the draft before sending: drop claims citing unknown IDs, cite or remove uncited factual claims, correct mismatched dates/issue keys/names, state each cited verdict by its exact English name without negating it, and include the uncited key signals. Then verify again.',
   };
 }

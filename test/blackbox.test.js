@@ -518,3 +518,83 @@ test('summarizeBlackBox reports decision records and collection window', () => {
   assert.equal(withDecision.hasDecisionRecords, true);
   assert.equal(withDecision.collection.truncated, false);
 });
+
+// External review, 2026-12-17: ordinary work language was extracted
+// as decision reversals and fed the guard.
+test('extractDecisions ignores code-maintenance and marketing reversals', () => {
+  const decisions = extractDecisions(
+    issue({
+      key: 'BB-40',
+      comments: [
+        { author: 'Dev', created: '2026-11-10T09:00:00.000Z', text: 'Reverted the typo fix' },
+        { author: 'Dev', created: '2026-11-10T10:00:00.000Z', text: 'Set up abandoned cart email for checkout' },
+        { author: 'Dev', created: '2026-11-10T11:00:00.000Z', text: 'Reverted commit a1b2c3 after the build broke' },
+        { author: 'Dev', created: '2026-11-10T12:00:00.000Z', text: 'Abandoned the draft banner copy' },
+      ],
+    }),
+  );
+  assert.deepEqual(decisions.filter((d) => d.reversal), []);
+
+  const warnings = decisionGuard(
+    issue({
+      key: 'BB-41',
+      summary: 'Reverted the typo fix',
+      description: 'Abandoned cart email setup',
+      comments: [],
+    }),
+    decisions,
+  );
+  assert.deepEqual(warnings, []);
+});
+
+test('extractDecisions still catches reversals with decision context', () => {
+  const cases = [
+    // Explicit record naming the rejected direction.
+    'Decision: use the new gateway instead of the old gateway. This supersedes the October decision to stay.',
+    // Weak verb plus a decision object.
+    'We reverted the gateway migration after the outage',
+    'Abandoned the old gateway approach for checkout',
+    // Inherent reversal language.
+    'Dropping the legacy checkout path in favor of the new one',
+    'We changed our mind about the hosted search service',
+  ];
+  for (const text of cases) {
+    const decisions = extractDecisions(
+      issue({ key: 'BB-42', comments: [{ author: 'PM', created: '2026-11-10T09:00:00.000Z', text }] }),
+    );
+    assert.ok(decisions.some((d) => d.reversal && d.reversalConfirmed), text);
+  }
+
+  // Weak verb attached to an existing decision record on the issue.
+  const attached = extractDecisions(
+    issue({
+      key: 'BB-43',
+      description: 'Decision: ship checkout behind a flag.',
+      comments: [
+        { author: 'PM', created: '2026-11-10T09:00:00.000Z', text: 'Reverted the checkout change yesterday' },
+      ],
+    }),
+  );
+  assert.ok(attached.some((d) => d.reversal && d.reversalConfirmed));
+});
+
+test('decisionGuard ignores unconfirmed reversal records', () => {
+  const warnings = decisionGuard(
+    issue({
+      key: 'BB-44',
+      summary: 'Keep the old gateway for checkout',
+      description: 'Stay on the old gateway another quarter.',
+      comments: [],
+    }),
+    [
+      {
+        issueKey: 'BB-45',
+        text: 'Reverted the old gateway change',
+        reversal: true,
+        pattern: 'reversal-language',
+        // reversalConfirmed deliberately absent
+      },
+    ],
+  );
+  assert.deepEqual(warnings, []);
+});

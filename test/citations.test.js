@@ -174,7 +174,7 @@ test('verifyCitations catches content swapped onto the right key and date', () =
   const result = verifyCitations({ narrative, citations: realCitations });
   assert.equal(result.ok, false);
   assert.equal(result.mismatches.length, 1);
-  assert.match(result.mismatches[0].problem, /shares no content keywords/);
+  assert.match(result.mismatches[0].problem, /shares 0 content keyword/);
 });
 
 test('verifyCitations passes the corrected sentence and paraphrases', () => {
@@ -213,4 +213,87 @@ test('verifyCitations accepts declared IDs alongside inline ones', () => {
     citations,
   });
   assert.equal(result.ok, true);
+});
+
+// External review, 2026-12-17: the verifier passed a sentence that
+// flipped the verdict, because "done" alone counted as keyword
+// overlap with the Contradicted summary.
+const verdictCitations = () =>
+  evidenceCitations({
+    issueKey: 'MOBL-58',
+    evaluation: {
+      verdict: 'Contradicted',
+      headline: 'Marked Done, but subtask MOBL-59 is still In Progress.',
+      signals: [
+        { key: 'subtasks', label: 'Subtasks complete', state: 'fail', detail: 'MOBL-59 (In Progress)' },
+      ],
+    },
+    decisionWarnings: [],
+  }).citations;
+
+const citedTail = ' The subtasks check failed for MOBL-59 [sig-1].';
+
+test('verifyCitations catches a flipped verdict', () => {
+  const result = verifyCitations({
+    narrative: 'MOBL-58 is Proven and done [verdict-1].' + citedTail,
+    citations: verdictCitations(),
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.mismatches.some((m) => /states verdict "Proven".*is "Contradicted"/.test(m.problem)));
+});
+
+test('verifyCitations catches a negated verdict', () => {
+  for (const sentence of [
+    'MOBL-58 is not Contradicted, it is done [verdict-1].',
+    "MOBL-58 isn't Contradicted [verdict-1].",
+    'MOBL-58은 Contradicted가 아니다 [verdict-1].',
+  ]) {
+    const result = verifyCitations({
+      narrative: sentence + citedTail,
+      citations: verdictCitations(),
+    });
+    assert.equal(result.ok, false, sentence);
+    assert.ok(result.mismatches.some((m) => /negates the actual verdict/.test(m.problem)), sentence);
+  }
+});
+
+test('verifyCitations catches Korean verdict flips and missing verdict names', () => {
+  for (const sentence of [
+    'MOBL-58은 Proven 상태로 완료됐다 [verdict-1].',
+    'MOBL-58은 완료됐다 [verdict-1].',
+    'MOBL-58 is done [verdict-1].',
+  ]) {
+    const result = verifyCitations({
+      narrative: sentence + citedTail,
+      citations: verdictCitations(),
+    });
+    assert.equal(result.ok, false, sentence);
+  }
+});
+
+test('verifyCitations passes the verdict stated exactly, English or Korean', () => {
+  for (const sentence of [
+    'MOBL-58 is Contradicted: subtask MOBL-59 is still In Progress [verdict-1].',
+    'MOBL-58은 Contradicted 판정이며, 하위 작업 MOBL-59가 아직 진행 중이다 [verdict-1].',
+    'MOBL-58 is not Proven; it is Contradicted [verdict-1].',
+  ]) {
+    const result = verifyCitations({
+      narrative: sentence + citedTail,
+      citations: verdictCitations(),
+    });
+    assert.deepEqual(result.mismatches, [], sentence);
+    assert.equal(result.ok, true, sentence);
+  }
+});
+
+test('verifyCitations catches a swapped person name', () => {
+  const { citations } = blackBoxCitations({ timeline, knowledgeAreas: areas });
+  const result = verifyCitations({
+    narrative:
+      'The gateway decision was reversed on MOBL-62 [sig-2]. MOBL-63 reopened [sig-3]. ' +
+      'Payments is sole knowledge held by Mitch Davis [area-1].',
+    citations,
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.mismatches.some((m) => /names "Mitch Davis"/.test(m.problem)));
 });

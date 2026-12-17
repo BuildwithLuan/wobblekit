@@ -46,7 +46,11 @@ to …", "going with …", "chosen approach is …") is caught too, provided a
 concrete direction follows the decision verb — questions, proposals, and
 process talk ("we decided to discuss the options") never become decision
 records. Reversal language (`supersede`, `revert`, `instead`, "decided not
-to", …) flags the quiet return of a rejected direction. If a project has
+to", …) flags the quiet return of a rejected direction — but only with
+decision context: an inherently decisional verb, a named decision object
+(approach, migration, gateway, …), or an existing decision record on the
+same issue. Ordinary work language ("reverted the typo fix", "abandoned
+cart email") never becomes a reversal signal or a guard warning. If a project has
 no decision records at all, the project page says so and shows how to
 start: WobbleKit provides the frame, the recording habit is the team's. A timeline without decision
 context is just a list; this sensor attaches the *why* to the causal chain.
@@ -119,8 +123,9 @@ opt in, demonstrated in the video.
   (`sig-3`, `verdict-1`, `guard-1`, `area-1`), and before answering the
   agent passes its draft to the `verify-citations` action, which recomputes
   the bundle from Jira and deterministically flags unknown IDs, uncited key
-  signals, mismatched dates or issue keys, and factual claims with no
-  citation. Flagged claims are fixed or dropped — the agent never supplies
+  signals, mismatched dates, issue keys or person names, flipped or
+  negated verdicts (a sentence citing a verdict must name it exactly),
+  and factual claims with no citation. Flagged claims are fixed or dropped — the agent never supplies
   the ground truth it is checked against. No Forge LLM, no external APIs,
   no added usage cost.
 - **Honesty rules.** A remote link proves a link exists, not that its
