@@ -124,12 +124,15 @@ test('Done with evidence but unchecked criteria is Claimed only, not Proven', ()
   assert.equal(result.verdict, VERDICTS.CLAIMED_ONLY);
 });
 
-test('Bullet criteria without checkbox state do not block Proven', () => {
+test('Bullet criteria without checkbox state are not corroboration', () => {
+  // Stateless criteria + a link is one evidence kind (existence), so
+  // without the verification comment this is no longer Proven.
   const result = evaluateEvidence({
     ...prove2,
     acceptanceCriteria: [{ text: 'Listed but stateless', checked: null }],
+    comments: [],
   });
-  assert.equal(result.verdict, VERDICTS.PROVEN);
+  assert.equal(result.verdict, VERDICTS.CLAIMED_ONLY);
 });
 
 test('Empty/missing evidence object does not throw', () => {
@@ -149,4 +152,44 @@ test('Self-reported verification is labelled as such', () => {
   const signal = result.signals.find((s) => s.key === 'verification');
   assert.equal(signal.state, 'pass');
   assert.match(signal.detail, /self-report/);
+});
+
+test('random.txt attachment alone is Claimed only, not Proven', () => {
+  const result = evaluateEvidence({
+    issueKey: 'X-2',
+    statusName: 'Done',
+    statusCategory: 'done',
+    subtasks: [],
+    blockers: [],
+    remoteLinks: [],
+    attachments: [{ filename: 'random.txt', mimeType: 'text/plain' }],
+    acceptanceCriteria: [],
+    comments: [],
+  });
+  assert.equal(result.verdict, VERDICTS.CLAIMED_ONLY);
+  assert.match(result.headline, /existence is not proof/);
+  assert.deepEqual(result.evidenceKinds, ['artifact']);
+});
+
+test('Link plus attachment still one kind; verification corroborates', () => {
+  const base = {
+    issueKey: 'X-3',
+    statusName: 'Done',
+    statusCategory: 'done',
+    subtasks: [],
+    blockers: [],
+    remoteLinks: [{ title: 'PR', url: 'https://example.com/pr/1', kind: 'pull-request' }],
+    attachments: [{ filename: 'report.pdf', mimeType: 'application/pdf' }],
+    acceptanceCriteria: [],
+    comments: [],
+    assigneeAccountId: 'user-1',
+  };
+  assert.equal(evaluateEvidence(base).verdict, VERDICTS.CLAIMED_ONLY);
+  const corroborated = evaluateEvidence({
+    ...base,
+    comments: [
+      { author: 'Reviewer', authorAccountId: 'user-2', text: 'Verified the report.', created: null },
+    ],
+  });
+  assert.equal(corroborated.verdict, VERDICTS.PROVEN);
 });

@@ -21,10 +21,27 @@ Built for Codegeist 2026 ("Build with context. Ship with confidence."),
 Apps for Software Teams category, with the Best Agents (Rovo) and Best app
 with Atlassian MCP bonuses.
 
-## The three sensors
+## Replay → Explain → Prevent
 
 Everything feeds one question: *why did this project wobble, and when could
-we first see it?*
+we first see it?* The product is ordered the way a post-mortem runs:
+
+- **Replay** — when did it start? Signal timeline, decision reversals,
+  reopened and blocked work, and a deterministically computed
+  *earliest visible wobble*: the earliest exact-dated core signal
+  (reversal, reopen, or changelog-dated block), with a scope surge of
+  3+ issues in a day counting only after the initial 30-day creation
+  window — a seeding/sample-data burst is not a wobble. Estimated-date
+  signals are labelled and excluded from that calculation, never
+  silently dated.
+- **Explain** — why? ProveDone evidence verdicts, decision context,
+  knowledge concentration, and before/after counts around each reversal
+  (exact-dated signals, 7 days each side; temporal, not causal, and
+  flagged partial when the window is short).
+- **Prevent** — how does it not happen again? Decision Guard warnings,
+  the optional workflow gate, and the leave simulator's handover risk.
+
+Three sensors feed those three acts.
 
 ### Sensor 1 · ProveDone — Done is a claim. Prove it.
 
@@ -33,7 +50,11 @@ Done is actually backed by evidence. Deterministic rules evaluate subtasks,
 blocking issues, remote links, attachments, acceptance criteria, and
 verification comments, and return one verdict — `Proven`, `Claimed only`,
 `Contradicted`, or `Not ready` — led by the one line that changes the
-conclusion. One button turns each evidence gap into a subtask, skipping gaps
+conclusion. **Proven requires corroboration**: an artifact (link or
+attachment — both only prove existence, contents are never verified)
+plus checked acceptance criteria or a verification comment. A lone
+`random.txt` attachment is *evidence attached*, not proof, and stays
+`Claimed only`. One button turns each evidence gap into a subtask, skipping gaps
 that already have an open subtask. Unsupported Done claims piling up is
 itself a wobble signal.
 
@@ -80,7 +101,9 @@ load.
 
 On top of sensor 3: pick a person and leave dates, and WobbleKit
 shows their sole-knowledge areas, the open issues that would wait, the work
-blocked behind them, a handover list, and a risk rating. Long leave is a
+blocked behind them, issues due inside the leave window, a handover list,
+and a risk rating that grows with the length of the absence — one day and
+thirty days are not the same risk. Long leave is a
 feature of a healthy team; this makes it safe to take.
 
 ## Surfaces
@@ -128,8 +151,11 @@ opt in, demonstrated in the video.
   and factual claims with no citation. Flagged claims are fixed or dropped — the agent never supplies
   the ground truth it is checked against. No Forge LLM, no external APIs,
   no added usage cost.
-- **Honesty rules.** A remote link proves a link exists, not that its
-  contents were verified. Pull-request merge state is not readable through
+- **Honesty rules.** A remote link or attachment proves it exists, not
+  that its contents were verified; Proven therefore needs a second,
+  independent kind of evidence. Signal dates carry a confidence label:
+  changelog and comment timestamps are exact, description decisions and
+  current blocker state are estimated and marked as such. Pull-request merge state is not readable through
   the public Jira REST API, so the app says "linked", never "merged".
   Decision extraction is pattern-based; missing a decision is better than
   inventing one.
@@ -284,7 +310,11 @@ Layout:
   project.
 - Acceptance criteria are read from an "Acceptance Criteria" section in the
   description. Task-list items carry checked state; plain bullets are listed
-  without state and never block a Proven verdict.
+  without state and do not count as corroboration for Proven.
+- Description decisions have no timestamp of their own, so their date is
+  estimated from the issue's last edit and excluded from the
+  earliest-visible calculation. Current blocker state is likewise
+  estimated unless the changelog records when the link was added.
 - Verification comments are a weak signal by design and are labelled as
   self-reported when they come from the assignee.
 - The "Ask WobbleKit in Rovo" button uses the Forge bridge

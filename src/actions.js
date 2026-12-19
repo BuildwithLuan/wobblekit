@@ -93,7 +93,7 @@ async function evidenceBundle(issueKey) {
     decisionWarnings: cited.decisionWarnings,
     citations: cited.citations,
     notes: [
-      'A remote link proves a link exists, not that its contents were verified.',
+      'A remote link or attachment proves it exists, not that its contents were verified. Proven requires an artifact plus checked criteria or a verification comment; an attachment alone is Claimed only.',
       'Pull-request merge state is not available; never claim a PR is merged from this bundle.',
       'Cite every factual claim with its citation ID (for example [verdict-1], [sig-2], [guard-1]), then pass the draft to verify-citations before answering.',
     ],
@@ -121,8 +121,21 @@ export async function getEvidenceBundle(payload) {
 async function blackBoxBundle(projectKey) {
   const collected = await collectProjectIssuesWithMeta(projectKey);
   const summary = summarizeBlackBox(collected.issues, collected);
-  // Cap the timeline so the agent gets the most recent signals.
-  const timeline = summary.timeline.slice(-60);
+  // Cap the timeline so the agent gets the most recent signals, but
+  // never cap away the earliest-visible signal the replay must lead with.
+  let timeline = summary.timeline.slice(-60);
+  const earliest = summary.earliestVisible;
+  if (
+    earliest?.at &&
+    !timeline.some(
+      (e) => e.at === earliest.at && e.kind === earliest.kind && e.issueKey === earliest.issueKey,
+    )
+  ) {
+    const event = summary.timeline.find(
+      (e) => e.at === earliest.at && e.kind === earliest.kind && e.issueKey === earliest.issueKey,
+    );
+    if (event) timeline = [event, ...timeline];
+  }
   const knowledgeAreas = summary.knowledgeMap.areas.map((a) => ({
     area: a.area,
     primary: a.primary?.name || null,
@@ -141,6 +154,8 @@ async function blackBoxBundle(projectKey) {
     doneCount: summary.doneCount,
     signals: summary.signals,
     soleKnowledgeAreas: summary.soleKnowledgeAreas,
+    earliestVisible: summary.earliestVisible,
+    reversalImpact: summary.reversalImpact,
     timeline: cited.timeline,
     knowledgeMap: {
       areas: cited.knowledgeAreas,
@@ -164,6 +179,8 @@ async function blackBoxBundle(projectKey) {
       'The replay covers the most recent issues only (see collection.count and collection.truncated); older signals may exist outside the window.',
       'Decision extraction is pattern-based; a missing decision signal does not prove no decision was made.',
       'Replay only signals present in the timeline. Do not invent dates, causes, or people.',
+      'Lead with earliestVisible: it is computed deterministically from exact-dated core signals only (reversal, reopen, changelog-dated block; a scope surge counts only after the initial 30-day creation window). Estimated-date signals (dateConfidence: estimated) must be described as approximate and never as the first visible date.',
+      'reversalImpact counts exact-dated signals 7 days before/after each reversal. It is a temporal comparison, not proof of causation; if sufficientData is false, say the windows are partial.',
       'Cite every factual claim with its citation ID (for example [sig-3], [area-1]), then pass the draft to verify-citations before answering.',
     ],
   };

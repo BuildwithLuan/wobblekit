@@ -77,6 +77,11 @@ export function evaluateEvidence(evidence) {
   const checkedCriteria = criteria.filter((c) => c.checked === true);
   const hasEvidenceArtifact = remoteLinks.length > 0 || attachments.length > 0;
   const verification = verificationCommentDetail(comments, e.assigneeAccountId);
+  // Evidence kinds, for the Proven bar below. A link and an attachment
+  // are the same kind — both only prove something exists, not that its
+  // contents were checked — so they never corroborate each other.
+  const criteriaEvidence =
+    criteria.length > 0 && uncheckedCriteria.length === 0 && checkedCriteria.length > 0;
 
   const signals = [];
   const gaps = [];
@@ -138,7 +143,7 @@ export function evaluateEvidence(evidence) {
       key: 'artifacts',
       label: 'Evidence attached or linked',
       state: 'pass',
-      detail: parts.join(', '),
+      detail: `${parts.join(', ')} (existence only — contents not verified)`,
     });
   } else {
     signals.push({
@@ -216,12 +221,22 @@ export function evaluateEvidence(evidence) {
 
   // --- Verdict ---------------------------------------------------------------------
   const contradicted = (done || inReview) && (openSubtasks.length > 0 || unresolvedBlockers.length > 0);
+  // Proven needs corroboration: an artifact (link/attachment — mere
+  // existence) plus at least one independent kind of evidence, checked
+  // acceptance criteria or a verification comment. A single random.txt
+  // attachment is "evidence attached", not proof, and stays Claimed only.
+  const evidenceKinds = [
+    hasEvidenceArtifact ? 'artifact' : null,
+    criteriaEvidence ? 'criteria' : null,
+    verification ? 'verification' : null,
+  ].filter(Boolean);
   const proven =
     done &&
     openSubtasks.length === 0 &&
     unresolvedBlockers.length === 0 &&
+    uncheckedCriteria.length === 0 &&
     hasEvidenceArtifact &&
-    uncheckedCriteria.length === 0;
+    evidenceKinds.length >= 2;
 
   let verdict;
   if (contradicted) {
@@ -242,10 +257,13 @@ export function evaluateEvidence(evidence) {
     headline = `Marked ${e.statusName}, but subtask ${openSubtasks[0].key} is still ${openSubtasks[0].statusName}.`;
   } else if (done && !hasEvidenceArtifact) {
     headline = 'Marked Done, but no evidence is attached or linked. Done is only a claim here.';
+  } else if (done && verdict === VERDICTS.CLAIMED_ONLY && hasEvidenceArtifact) {
+    headline =
+      'Evidence is attached, but existence is not proof: no checked acceptance criteria and no verification comment corroborate it.';
   } else if (uncheckedCriteria.length > 0 && (done || inReview)) {
     headline = `${uncheckedCriteria.length} acceptance criteria are still unchecked: “${uncheckedCriteria[0].text}”`;
   } else if (verdict === VERDICTS.PROVEN && !verification) {
-    headline = 'Evidence is attached and criteria are checked, but nobody has noted an independent verification.';
+    headline = 'Evidence is attached and acceptance criteria are checked; contents of links/attachments were not verified.';
   } else if (verdict === VERDICTS.PROVEN) {
     headline = 'Done, and the evidence backs it up.';
   } else if (!done && gaps.length > 0) {
@@ -278,6 +296,8 @@ export function evaluateEvidence(evidence) {
       checkedCriteria: checkedCriteria.length,
       uncheckedCriteria: uncheckedCriteria.length,
       comments: comments.length,
+      evidenceKinds: evidenceKinds.length,
     },
+    evidenceKinds,
   };
 }

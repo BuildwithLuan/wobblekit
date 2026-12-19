@@ -8,6 +8,8 @@ import {
   isBotAccount,
   knowledgeConcentration,
   knowledgeMap,
+  earliestVisible,
+  reversalImpact,
   simulateLeave,
   summarizeBlackBox,
 } from '../src/core/blackbox.js';
@@ -624,4 +626,226 @@ test('bot and app commenters carry no knowledge signal', () => {
   const area = map.areas.find((a) => a.area === 'payments');
   assert.equal(area.backup, null);
   assert.ok(!map.people.some((p) => /automation|helper/i.test(p.name)));
+});
+
+test('date confidence: comment exact, description and blocker estimated', () => {
+  const decisions = extractDecisions(
+    issue({
+      description: 'Decision: use the new gateway.',
+      comments: [
+        { author: 'PM', created: '2026-11-12T09:00:00.000Z', text: 'Decision: ship behind a flag.' },
+      ],
+    }),
+  );
+  const fromDescription = decisions.find((d) => d.source === 'description');
+  const fromComment = decisions.find((d) => d.source === 'comment');
+  assert.equal(fromDescription.dateConfidence, 'estimated');
+  assert.match(fromDescription.dateSource, /issue-updated/);
+  assert.equal(fromComment.dateConfidence, 'exact');
+  assert.equal(fromComment.created, '2026-11-12T09:00:00.000Z');
+
+  const timeline = buildTimeline([
+    issue({
+      blockers: [{ key: 'BB-9', summary: 'Vendor', statusCategory: 'indeterminate' }],
+    }),
+  ]);
+  const blocked = timeline.find((e) => e.kind === 'blocked');
+  assert.equal(blocked.dateConfidence, 'estimated');
+  const scope = timeline.find((e) => e.kind === 'scope-added');
+  assert.equal(scope.dateConfidence, 'exact');
+});
+
+test('changelog link gives exact blocked date and replaces estimate', () => {
+  const timeline = buildTimeline([
+    issue({
+      updated: '2026-11-20T09:00:00.000Z',
+      blockers: [{ key: 'BB-9', summary: 'Vendor', statusCategory: 'indeterminate' }],
+      changelog: [
+        {
+          created: '2026-11-05T09:00:00.000Z',
+          author: 'Ana',
+          items: [{ field: 'Link', fromString: '', toString: 'This issue is blocked by BB-9' }],
+        },
+      ],
+    }),
+  ]);
+  const blocked = timeline.filter((e) => e.kind === 'blocked');
+  assert.equal(blocked.length, 1);
+  assert.equal(blocked[0].dateConfidence, 'exact');
+  assert.equal(blocked[0].at, '2026-11-05T09:00:00.000Z');
+});
+
+test('earliestVisible uses exact key signals only, counts excluded estimates', () => {
+  const timeline = buildTimeline([
+    issue({
+      key: 'BB-1',
+      created: '2026-11-01T09:00:00.000Z',
+      updated: '2026-11-03T09:00:00.000Z',
+      blockers: [{ key: 'BB-9', summary: 'Vendor', statusCategory: 'indeterminate' }],
+      changelog: [
+        {
+          created: '2026-11-10T09:00:00.000Z',
+          author: 'QA',
+          items: [{ field: 'status', fromString: 'Done', toString: 'In Progress' }],
+        },
+      ],
+    }),
+  ]);
+  const earliest = earliestVisible(timeline);
+  // Estimated blocked (2026-11-03) is earlier but excluded; the exact
+  // reopen on 2026-11-10 is the first visible wobble.
+  assert.equal(earliest.date, '2026-11-10');
+  assert.equal(earliest.kind, 'reopened');
+  assert.equal(earliest.excludedEstimatedKeySignals, 1);
+});
+
+test('earliestVisible excludes the initial creation burst as project seeding', () => {
+  const seeded = buildTimeline([
+    issue({ key: 'BB-1', created: '2021-07-12T09:00:00.000Z' }),
+    issue({ key: 'BB-2', created: '2021-07-12T10:00:00.000Z' }),
+    issue({ key: 'BB-3', created: '2021-07-12T11:00:00.000Z' }),
+    issue({ key: 'BB-4', created: '2021-07-30T09:00:00.000Z' }),
+    issue({ key: 'BB-5', created: '2021-07-30T10:00:00.000Z' }),
+    issue({ key: 'BB-6', created: '2021-07-30T11:00:00.000Z' }),
+  ]);
+  const earliest = earliestVisible(seeded);
+  assert.equal(earliest.date, null);
+  assert.equal(earliest.excludedInitialScopeSurgeDays, 2);
+  assert.match(earliest.basis, /No exact-dated core signal/);
+  assert.match(earliest.basis, /project-seeding bursts/);
+
+  const quiet = earliestVisible(buildTimeline([issue({ key: 'BB-1' })]));
+  assert.equal(quiet.date, null);
+  assert.equal(quiet.excludedInitialScopeSurgeDays, 0);
+});
+
+test('earliestVisible accepts a scope surge only after the initial 30 days', () => {
+  const atBoundary = buildTimeline([
+    issue({ key: 'BB-1', created: '2026-10-01T09:00:00.000Z' }),
+    issue({ key: 'BB-2', created: '2026-10-31T09:00:00.000Z' }),
+    issue({ key: 'BB-3', created: '2026-10-31T10:00:00.000Z' }),
+    issue({ key: 'BB-4', created: '2026-10-31T11:00:00.000Z' }),
+  ]);
+  assert.equal(earliestVisible(atBoundary).date, null);
+
+  const laterSurge = buildTimeline([
+    issue({ key: 'BB-1', created: '2026-10-01T09:00:00.000Z' }),
+    issue({ key: 'BB-2', created: '2026-11-15T09:00:00.000Z' }),
+    issue({ key: 'BB-3', created: '2026-11-15T10:00:00.000Z' }),
+    issue({ key: 'BB-4', created: '2026-11-15T11:00:00.000Z' }),
+  ]);
+  const earliest = earliestVisible(laterSurge);
+  assert.equal(earliest.date, '2026-11-15');
+  assert.equal(earliest.kind, 'scope-added');
+  assert.match(earliest.basis, /Scope surge after the initial 30-day creation window: 3/);
+});
+
+test('earliestVisible prefers a core signal over seeding and later surges', () => {
+  const timeline = buildTimeline([
+    issue({ key: 'BB-1', created: '2021-07-12T09:00:00.000Z' }),
+    issue({ key: 'BB-2', created: '2021-07-12T10:00:00.000Z' }),
+    issue({ key: 'BB-3', created: '2021-07-12T11:00:00.000Z' }),
+    issue({
+      key: 'BB-36',
+      created: '2022-01-01T09:00:00.000Z',
+      changelog: [
+        {
+          created: '2023-03-25T09:00:00.000Z',
+          author: 'QA',
+          items: [{ field: 'status', fromString: 'Done', toString: 'Accepted' }],
+        },
+      ],
+    }),
+    issue({ key: 'BB-40', created: '2024-10-25T09:00:00.000Z' }),
+    issue({ key: 'BB-41', created: '2024-10-25T10:00:00.000Z' }),
+    issue({ key: 'BB-42', created: '2024-10-25T11:00:00.000Z' }),
+  ]);
+  const earliest = earliestVisible(timeline);
+  assert.equal(earliest.date, '2023-03-25');
+  assert.equal(earliest.kind, 'reopened');
+  assert.equal(earliest.issueKey, 'BB-36');
+  assert.equal(earliest.excludedInitialScopeSurgeDays, 1);
+});
+
+test('reversalImpact counts exact signals 7 days before and after', () => {
+  const timeline = buildTimeline([
+    issue({
+      key: 'BB-1',
+      created: '2026-11-01T09:00:00.000Z',
+      comments: [
+        {
+          author: 'PM',
+          created: '2026-11-15T09:00:00.000Z',
+          text: 'Decision: use the new gateway instead of the old one. This supersedes the October call.',
+        },
+      ],
+      changelog: [
+        {
+          created: '2026-11-12T09:00:00.000Z',
+          author: 'QA',
+          items: [{ field: 'status', fromString: 'Done', toString: 'In Progress' }],
+        },
+        {
+          created: '2026-11-17T09:00:00.000Z',
+          author: 'QA',
+          items: [{ field: 'status', fromString: 'Done', toString: 'In Progress' }],
+        },
+        {
+          created: '2026-11-18T09:00:00.000Z',
+          author: 'QA',
+          items: [{ field: 'status', fromString: 'Done', toString: 'To Do' }],
+        },
+        {
+          created: '2026-11-25T09:00:00.000Z',
+          author: 'Ana',
+          items: [{ field: 'status', fromString: 'In Progress', toString: 'Done' }],
+        },
+      ],
+    }),
+  ]);
+  const [impact] = reversalImpact(timeline);
+  assert.equal(impact.date, '2026-11-15');
+  assert.equal(impact.before.reopened, 1);
+  assert.equal(impact.after.reopened, 2);
+  assert.equal(impact.sufficientData, true);
+});
+
+test('reversalImpact flags partial windows instead of inventing coverage', () => {
+  const timeline = buildTimeline([
+    issue({
+      key: 'BB-1',
+      created: '2026-11-14T09:00:00.000Z',
+      comments: [
+        {
+          author: 'PM',
+          created: '2026-11-15T09:00:00.000Z',
+          text: 'Decision: use the new gateway instead of the old one. This supersedes the October call.',
+        },
+      ],
+    }),
+  ]);
+  const [impact] = reversalImpact(timeline);
+  assert.equal(impact.sufficientData, false);
+  assert.match(impact.note, /partial/);
+});
+
+test('simulateLeave risk grows with duration and due dates in window', () => {
+  const issues = [1, 2, 3, 4].map((n) =>
+    issue({ key: `BB-${n}`, assignee: 'Ana', components: ['docs'] }),
+  );
+  // Shared area (Ben also holds docs) so sole-knowledge does not dominate.
+  issues.push(issue({ key: 'BB-5', assignee: 'Ben', components: ['docs'] }));
+  const oneDay = simulateLeave(issues, 'Ana', '2026-12-20', '2026-12-20');
+  const month = simulateLeave(issues, 'Ana', '2026-12-20', '2027-01-18');
+  assert.equal(oneDay.days, 1);
+  assert.equal(month.days, 30);
+  assert.ok(month.riskScore > oneDay.riskScore);
+  assert.notEqual(month.risk, oneDay.risk);
+
+  const withDue = issues.map((i) =>
+    i.key === 'BB-1' ? { ...i, duedate: '2026-12-25' } : i,
+  );
+  const dueSim = simulateLeave(withDue, 'Ana', '2026-12-20', '2027-01-18');
+  assert.deepEqual(dueSim.dueDuringLeave.map((i) => i.key), ['BB-1']);
+  assert.ok(dueSim.riskScore > month.riskScore);
 });

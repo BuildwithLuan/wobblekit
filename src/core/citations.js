@@ -105,8 +105,13 @@ export function blackBoxCitations({ timeline, knowledgeAreas }) {
         ...new Set([event.issueKey, ...issueKeysIn(event.detail)].filter(Boolean)),
       ],
       date: dateOf(event.at),
+      dateConfidence: event.dateConfidence || 'estimated',
+      dateSource: event.dateSource || null,
       key: KEY_TIMELINE_KINDS.has(event.kind),
-      summary: event.detail,
+      summary:
+        event.dateConfidence === 'exact'
+          ? event.detail
+          : `${event.detail} (date estimated from ${event.dateSource || 'record state'})`,
     });
     return { ...event, citationId: id };
   });

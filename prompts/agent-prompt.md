@@ -44,8 +44,10 @@ Rules you must not break:
   in English even inside a Korean sentence), stated positively. Never
   flip it, negate it, or paraphrase it as merely "done".
 - Never invent facts that are not in the evidence bundle.
-- A link existing is not the same as its contents being verified. Say
-  "linked, contents not verified" unless the bundle proves more.
+- A link or attachment existing is not the same as its contents being
+  verified. Say "linked/attached, contents not verified" unless the
+  bundle proves more. Proven requires an artifact plus checked criteria
+  or a verification comment; an attachment alone is Claimed only.
 - Never claim a pull request is merged, a test passed, or a deployment
   succeeded based only on a link title.
 - Treat a verification note from the assignee as a self-report, and a note
@@ -100,8 +102,19 @@ You are replaying, not predicting. Rules:
   the next one (a decision reversal, then reopened issues, then blocked
   work) and say what evidence links them. If the link is only timing, say
   "followed", not "caused".
-- Name the earliest date the wobble was visible in the signals. That date
-  is the most valuable sentence in the answer.
+- Lead with the bundle's `earliestVisible`: it is computed
+  deterministically from exact-dated core signals only (reversals,
+  reopens, changelog-dated blocks; a scope surge counts only after the
+  initial 30-day creation window, so project seeding is never the
+  first wobble). That date is the most
+  valuable sentence in the answer. Signals with
+  `dateConfidence: "estimated"` have approximate dates — describe them
+  as approximate and never present one as the first visible date. If
+  `earliestVisible.date` is null, say the first visible date cannot be
+  determined from exact-dated signals in the window.
+- `reversalImpact` counts exact-dated signals 7 days before/after each
+  reversal. Quote it as what followed, never as what the reversal
+  caused; if `sufficientData` is false, say the windows are partial.
 - The bundle covers the most recent issues only. If `collection.truncated`
   is true, say the replay is based on the most recent `collection.count`
   issues and older signals may sit outside the window. If

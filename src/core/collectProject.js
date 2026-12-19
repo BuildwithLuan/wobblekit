@@ -6,7 +6,7 @@ import { adfToPlainText } from './collect.js';
 import { collectPages } from './pagination.js';
 
 const FIELDS = [
-  'summary', 'status', 'assignee', 'reporter', 'created', 'updated',
+  'summary', 'status', 'assignee', 'reporter', 'created', 'updated', 'duedate',
   'components', 'labels', 'issuetype', 'issuelinks', 'description', 'comment',
 ].join(',');
 
@@ -59,6 +59,7 @@ function normalizeIssue(issue) {
     reporter: fields.reporter?.displayName || null,
     created: fields.created || null,
     updated: fields.updated || null,
+    duedate: fields.duedate || null,
     components: (fields.components || []).map((c) => c.name).filter(Boolean),
     labels: fields.labels || [],
     description: adfToPlainText(fields.description).slice(0, MAX_DESCRIPTION_CHARS),

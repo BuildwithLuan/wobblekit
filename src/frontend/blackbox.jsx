@@ -126,6 +126,19 @@ const App = () => {
             ? ' — this project has more, so older signals are outside the replay window.'
             : '.'}
         </Text>
+        {summary.earliestVisible?.date ? (
+          <SectionMessage appearance="warning" title="Earliest visible wobble">
+            <Text>
+              {summary.earliestVisible.date} — {summary.earliestVisible.detail}.{' '}
+              {summary.earliestVisible.basis}
+            </Text>
+          </SectionMessage>
+        ) : (
+          <Text>
+            Earliest visible wobble: not determinable from exact-dated key signals in
+            this window. {summary.earliestVisible?.basis || ''}
+          </Text>
+        )}
         {!summary.hasDecisionRecords && (
           <SectionMessage appearance="information" title="No decision records yet">
             <Text>
@@ -151,10 +164,30 @@ const App = () => {
             <Text>
               {event.detail}
               {event.repeats > 1 ? ` (×${event.repeats})` : ''}
+              {event.dateConfidence !== 'exact' ? ' (date estimated)' : ''}
             </Text>
           </Inline>
         ))}
       </Stack>
+
+      {(summary.reversalImpact || []).length > 0 && (
+        <Stack space="space.100">
+          <Heading size="medium">Before / after each decision reversal</Heading>
+          <Text>
+            Exact-dated signals in the 7 days before and after. Temporal comparison,
+            not proof of causation.
+          </Text>
+          {summary.reversalImpact.map((impact) => (
+            <Text key={`${impact.issueKey}-${impact.at}`}>
+              {impact.date} {impact.issueKey}: reopened {impact.before.reopened} →{' '}
+              {impact.after.reopened}, blocked {impact.before.blocked} →{' '}
+              {impact.after.blocked}, signals {impact.before.signals} →{' '}
+              {impact.after.signals}
+              {impact.sufficientData ? '' : ' (partial windows — timeline coverage is shorter than 7 days on one side)'}
+            </Text>
+          ))}
+        </Stack>
+      )}
 
       <Stack space="space.100">
         <Heading size="medium">Knowledge concentration</Heading>
@@ -276,6 +309,15 @@ const App = () => {
             <Text>
               <Strong>Issues blocked behind them:</Strong>{' '}
               {simulation.blockedBehind.map((i) => i.key).join(', ') || 'none'}
+            </Text>
+            <Text>
+              <Strong>Due during leave:</Strong>{' '}
+              {(simulation.dueDuringLeave || [])
+                .map((i) => `${i.key} (${i.duedate})`)
+                .join(', ') || 'none'}
+              {simulation.riskBreakdown
+                ? ` · risk score ${simulation.riskScore} (base ${simulation.riskBreakdown.baseScore} + duration ${simulation.riskBreakdown.durationFactor} + due ${simulation.riskBreakdown.dueFactor})`
+                : ''}
             </Text>
             <Text>
               <Strong>Handover list</Strong>

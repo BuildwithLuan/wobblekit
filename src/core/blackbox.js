@@ -3,7 +3,7 @@
 // Normalized issue shape (produced by collectProject.js, faked in tests):
 // {
 //   key, summary, issueType, statusName, statusCategory ('new'|'indeterminate'|'done'),
-//   assignee, assigneeAccountId, created, updated,
+//   assignee, assigneeAccountId, created, updated, duedate,
 //   components: [name], labels: [name],
 //   description: 'plain text',
 //   comments: [{ author, created, text }],
@@ -126,11 +126,27 @@ export function extractDecisions(issue) {
   const decisions = [];
   const seen = new Set();
   const sources = [
-    { kind: 'description', author: issue.reporter || null, created: issue.created, text: issue.description || '' },
+    {
+      kind: 'description',
+      author: issue.reporter || null,
+      // A description carries no timestamp of its own: the decision
+      // could have been written any time between creation and the last
+      // edit. Use the last-edit bound and label it estimated — never
+      // present it as the day the decision was made.
+      created: issue.updated || issue.created || null,
+      dateConfidence: 'estimated',
+      dateSource: issue.updated
+        ? 'issue-updated (description has no own timestamp)'
+        : 'issue-created (description has no own timestamp)',
+      text: issue.description || '',
+    },
     ...(issue.comments || []).map((c) => ({
       kind: 'comment',
       author: c.author || null,
       created: c.created || null,
+      // Comment creation time is a real timestamp for the record.
+      dateConfidence: c.created ? 'exact' : 'estimated',
+      dateSource: c.created ? 'comment-created' : 'comment (no timestamp)',
       text: c.text || '',
     })),
   ];
@@ -145,6 +161,8 @@ export function extractDecisions(issue) {
       text: trimmed,
       author: source.author,
       created: source.created,
+      dateConfidence: source.dateConfidence,
+      dateSource: source.dateSource,
       source: source.kind,
       ...extra,
     });
@@ -379,6 +397,25 @@ function transitionEvents(issue) {
   const events = [];
   for (const entry of issue.changelog || []) {
     for (const item of entry.items || []) {
+      // A "blocked by" link added in the changelog has a real
+      // timestamp; prefer it over estimating from last-updated.
+      if ((item.field || '').toLowerCase() === 'link') {
+        const to = (item.toString || '').trim();
+        const blockedBy = to.match(/blocked by\s+([A-Z][A-Z0-9_]*-\d+)/i);
+        if (blockedBy) {
+          events.push({
+            at: entry.created,
+            dateConfidence: 'exact',
+            dateSource: 'changelog-link',
+            kind: 'blocked',
+            issueKey: issue.key,
+            summary: issue.summary,
+            detail: `${issue.key} is blocked by ${blockedBy[1].toUpperCase()}`,
+            author: entry.author || null,
+          });
+        }
+        continue;
+      }
       if ((item.field || '').toLowerCase() !== 'status') continue;
       const from = (item.fromString || '').trim();
       const to = (item.toString || '').trim();
@@ -389,6 +426,8 @@ function transitionEvents(issue) {
       const reopened = DONE_LIKE.test(from) && !DONE_LIKE.test(to);
       events.push({
         at: entry.created,
+        dateConfidence: 'exact',
+        dateSource: 'changelog-status',
         kind: reopened ? 'reopened' : 'status-transition',
         issueKey: issue.key,
         summary: issue.summary,
@@ -411,6 +450,8 @@ export function buildTimeline(issues) {
     if (issue.created) {
       events.push({
         at: issue.created,
+        dateConfidence: 'exact',
+        dateSource: 'issue-created',
         kind: 'scope-added',
         issueKey: issue.key,
         summary: issue.summary,
@@ -419,14 +460,20 @@ export function buildTimeline(issues) {
       });
     }
 
-    events.push(...transitionEvents(issue));
+    const transitions = transitionEvents(issue);
+    events.push(...transitions);
+    const hasExactBlocked = transitions.some((e) => e.kind === 'blocked');
 
     const openBlockers = (issue.blockers || []).filter(
       (b) => b.statusCategory !== 'done',
     );
-    if (openBlockers.length > 0 && issue.statusCategory !== 'done') {
+    if (openBlockers.length > 0 && issue.statusCategory !== 'done' && !hasExactBlocked) {
       events.push({
         at: issue.updated || issue.created,
+        // Current blocker state is known; when it started is not.
+        // Last-updated is an estimate and is labelled as one.
+        dateConfidence: 'estimated',
+        dateSource: 'issue-updated (blocker start unknown)',
         kind: 'blocked',
         issueKey: issue.key,
         summary: issue.summary,
@@ -438,6 +485,8 @@ export function buildTimeline(issues) {
     for (const decision of extractDecisions(issue)) {
       events.push({
         at: decision.created || issue.created,
+        dateConfidence: decision.dateConfidence || 'estimated',
+        dateSource: decision.dateSource || 'decision record',
         kind: decision.reversal ? 'decision-reversal' : 'decision',
         issueKey: issue.key,
         summary: issue.summary,
@@ -451,7 +500,11 @@ export function buildTimeline(issues) {
 
   const sorted = events
     .filter((e) => e.at)
-    .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    .sort(
+      (a, b) =>
+        new Date(a.at).getTime() - new Date(b.at).getTime() ||
+        String(a.at).localeCompare(String(b.at)),
+    );
 
   // Collapse consecutive duplicates (same issue, kind and detail — e.g.
   // repeated blocked markers or bulk transitions) into one event with a
@@ -704,7 +757,12 @@ export function knowledgeMap(issues) {
 
 // What stops if `person` takes leave from `from` to `to` (ISO dates)?
 // Returns sole-knowledge areas, their open issues, issues blocked behind
-// those, and a handover list. Pure: dates only affect the reported length.
+// those, and a handover list. Duration matters: work that would wait a
+// day is not work that waits a month, and issues due inside the window
+// cannot simply slide. Risk = base (sole areas, blocked dependents,
+// open load) + duration exposure (open issues accumulate waiting time,
+// roughly one extra risk point per week of absence, capped by the open
+// load) + one point per issue due inside the leave window.
 export function simulateLeave(issues, person, from, to) {
   const concentration = knowledgeConcentration(issues);
   const soleAreas = concentration
@@ -749,7 +807,21 @@ export function simulateLeave(issues, person, from, to) {
         )
       : null;
 
-  const riskScore = soleAreas.length * 2 + blockedBehind.length + myOpen.length;
+  const inWindow = (iso) => {
+    if (!iso || !from || !to) return false;
+    const day = String(iso).slice(0, 10);
+    return day >= String(from).slice(0, 10) && day <= String(to).slice(0, 10);
+  };
+  const dueDuringLeave = [...myOpen, ...blockedBehind].filter((i) =>
+    inWindow(i.duedate),
+  );
+
+  const baseScore = soleAreas.length * 2 + blockedBehind.length + myOpen.length;
+  const durationFactor = days
+    ? Math.min(myOpen.length, Math.floor((days - 1) / 7) + (days > 1 ? 1 : 0))
+    : 0;
+  const dueFactor = dueDuringLeave.length;
+  const riskScore = baseScore + durationFactor + dueFactor;
   const risk = riskScore >= 8 ? 'high' : riskScore >= 4 ? 'medium' : 'low';
 
   return {
@@ -763,16 +835,198 @@ export function simulateLeave(issues, person, from, to) {
       summary: i.summary,
       statusName: i.statusName,
       area: areaOf(i),
+      duedate: i.duedate || null,
+      dueDuringLeave: inWindow(i.duedate),
     })),
     blockedBehind: blockedBehind.map((i) => ({
       key: i.key,
       summary: i.summary,
       statusName: i.statusName,
       assignee: i.assignee,
+      duedate: i.duedate || null,
+      dueDuringLeave: inWindow(i.duedate),
+    })),
+    dueDuringLeave: dueDuringLeave.map((i) => ({
+      key: i.key,
+      summary: i.summary,
+      duedate: i.duedate,
     })),
     handover,
     risk,
+    riskScore,
+    riskBreakdown: { baseScore, durationFactor, dueFactor },
   };
+}
+
+// --- Earliest visible wobble ---------------------------------------------------
+//
+// Deterministic, not narrated: the earliest exact-dated key signal in
+// the collected timeline. Core signals are decision reversals, reopened
+// issues, and blocked work with a changelog timestamp. A scope surge
+// (3+ issues added on one day) is only a secondary candidate once it
+// occurs more than 30 days after the first collected issue was created:
+// a burst inside that initial window is project seeding / sample-data
+// creation, not evidence the project had started to wobble. Estimated-
+// date signals are excluded — a flight recorder must not date its first
+// warning from a guess — and counted so surfaces can say what was left
+// out.
+export const SCOPE_SURGE_THRESHOLD = 3;
+export const INITIAL_SCOPE_BURST_DAYS = 30;
+
+export function earliestVisible(timeline) {
+  const events = timeline || [];
+  const exact = events
+    .filter((e) => e.dateConfidence === 'exact' && e.at)
+    .sort(
+      (a, b) =>
+        new Date(a.at).getTime() - new Date(b.at).getTime() ||
+        String(a.at).localeCompare(String(b.at)),
+    );
+  const estimatedKey = events.filter(
+    (e) =>
+      e.dateConfidence !== 'exact' &&
+      ['decision-reversal', 'reopened', 'blocked'].includes(e.kind),
+  );
+
+  const scopeByDay = new Map();
+  for (const e of exact) {
+    if (e.kind !== 'scope-added') continue;
+    const day = String(e.at).slice(0, 10);
+    scopeByDay.set(day, (scopeByDay.get(day) || 0) + 1);
+  }
+
+  const firstScope = exact.find((e) => e.kind === 'scope-added') || null;
+  const dayNumber = (day) => {
+    const [year, month, date] = day.split('-').map(Number);
+    return Date.UTC(year, month - 1, date) / 86400000;
+  };
+  const firstScopeDay = firstScope ? String(firstScope.at).slice(0, 10) : null;
+  // Judge a surge by its calendar day, not by individual timestamps:
+  // a surge day 30 or fewer days after the first collected issue is an
+  // initial creation burst as a whole, even if some of its issues were
+  // created later that day.
+  const surgeDayAge = (day) =>
+    firstScopeDay ? dayNumber(day) - dayNumber(firstScopeDay) : null;
+  const isScopeSurge = (e) =>
+    e.kind === 'scope-added' &&
+    scopeByDay.get(String(e.at).slice(0, 10)) >= SCOPE_SURGE_THRESHOLD;
+  const excludedInitialSurgeDays = new Set(
+    exact
+      .filter((e) => {
+        if (!isScopeSurge(e)) return false;
+        const age = surgeDayAge(String(e.at).slice(0, 10));
+        return age !== null && age <= INITIAL_SCOPE_BURST_DAYS;
+      })
+      .map((e) => String(e.at).slice(0, 10)),
+  );
+
+  const candidates = exact.filter((e) => {
+    if (['decision-reversal', 'reopened', 'blocked'].includes(e.kind)) {
+      return true;
+    }
+    if (!isScopeSurge(e)) return false;
+    const age = surgeDayAge(String(e.at).slice(0, 10));
+    return age !== null && age > INITIAL_SCOPE_BURST_DAYS;
+  });
+
+  const excludedInitialNote = excludedInitialSurgeDays.size
+    ? ` ${excludedInitialSurgeDays.size} initial scope-surge day(s) within ${INITIAL_SCOPE_BURST_DAYS} days of the first collected issue were excluded as project-seeding bursts.`
+    : '';
+
+  if (candidates.length === 0) {
+    return {
+      at: null,
+      date: null,
+      kind: null,
+      issueKey: null,
+      detail: null,
+      basis:
+        'No exact-dated core signal (reversal, reopen, or changelog-dated block) and no scope surge after the initial creation window in the collected window.' +
+        excludedInitialNote,
+      excludedEstimatedKeySignals: estimatedKey.length,
+      excludedInitialScopeSurgeDays: excludedInitialSurgeDays.size,
+    };
+  }
+
+  const first = candidates[0];
+  const surge =
+    first.kind === 'scope-added'
+      ? ` Scope surge after the initial ${INITIAL_SCOPE_BURST_DAYS}-day creation window: ${scopeByDay.get(String(first.at).slice(0, 10))} issues added that day.`
+      : '';
+  return {
+    at: first.at,
+    date: String(first.at).slice(0, 10),
+    kind: first.kind,
+    issueKey: first.issueKey,
+    detail: first.detail,
+    basis:
+      `Earliest exact-dated key signal (${first.dateSource || 'exact timestamp'}).` +
+      surge +
+      excludedInitialNote +
+      (estimatedKey.length
+        ? ` ${estimatedKey.length} estimated-date key signal(s) excluded from this calculation.`
+        : ''),
+    excludedEstimatedKeySignals: estimatedKey.length,
+    excludedInitialScopeSurgeDays: excludedInitialSurgeDays.size,
+  };
+}
+
+// --- Reversal impact (before / after) ------------------------------------------
+//
+// Counts exact-dated signals in the 7 days before and after each
+// exact-dated decision reversal. Temporal, not causal: the numbers say
+// what followed, never what the reversal caused. When the collected
+// timeline does not cover a full window, sufficientData is false and
+// the counts are partial — surfaces must say so instead of implying a
+// clean comparison.
+export function reversalImpact(timeline) {
+  const events = (timeline || []).filter((e) => e.at);
+  const exact = events.filter((e) => e.dateConfidence === 'exact');
+  const reversals = exact.filter((e) => e.kind === 'decision-reversal');
+  if (reversals.length === 0) return [];
+
+  const dayMs = 86400000;
+  const coverageStart = events.length ? new Date(events[0].at).getTime() : null;
+  const coverageEnd = events.length
+    ? new Date(events[events.length - 1].at).getTime()
+    : null;
+
+  const countIn = (fromMs, toMs, kinds) =>
+    exact.filter((e) => {
+      const t = new Date(e.at).getTime();
+      return t >= fromMs && t < toMs && (!kinds || kinds.includes(e.kind));
+    }).length;
+
+  return reversals.map((reversal) => {
+    const t = new Date(reversal.at).getTime();
+    const before = {
+      reopened: countIn(t - 7 * dayMs, t, ['reopened']),
+      blocked: countIn(t - 7 * dayMs, t, ['blocked']),
+      signals: countIn(t - 7 * dayMs, t, null),
+    };
+    const after = {
+      reopened: countIn(t, t + 7 * dayMs, ['reopened']),
+      blocked: countIn(t, t + 7 * dayMs, ['blocked']),
+      signals: countIn(t, t + 7 * dayMs, null),
+    };
+    const sufficientData =
+      coverageStart !== null &&
+      coverageStart <= t - 7 * dayMs &&
+      coverageEnd >= t + 7 * dayMs;
+    return {
+      issueKey: reversal.issueKey,
+      at: reversal.at,
+      date: String(reversal.at).slice(0, 10),
+      detail: reversal.detail,
+      windowDays: 7,
+      before,
+      after,
+      sufficientData,
+      note: sufficientData
+        ? 'Exact-dated signals only; temporal comparison, not proof of causation.'
+        : 'Collected timeline does not cover the full 7-day windows; counts are partial. Exact-dated signals only.',
+    };
+  });
 }
 
 // --- Summary -------------------------------------------------------------------
@@ -812,6 +1066,8 @@ export function summarizeBlackBox(issues, collection = null) {
       .filter((a) => a.soleKnower)
       .map((a) => ({ area: a.area, soleKnower: a.soleKnower, issueCount: a.issueCount })),
     timeline,
+    earliestVisible: earliestVisible(timeline),
+    reversalImpact: reversalImpact(timeline),
     concentration,
     knowledgeMap: knowledgeMap(issues),
     people: [...new Set(issues.map((i) => i.assignee).filter(Boolean))].sort(),
