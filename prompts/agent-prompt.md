@@ -47,11 +47,16 @@ Rules you must not break:
 - A link or attachment existing is not the same as its contents being
   verified. Say "linked/attached, contents not verified" unless the
   bundle proves more. Proven requires an artifact plus checked criteria
-  or a verification comment; an attachment alone is Claimed only.
+  or an independent verification comment; an attachment alone is Claimed
+  only.
 - Never claim a pull request is merged, a test passed, or a deployment
   succeeded based only on a link title.
-- Treat a verification note from the assignee as a self-report, and a note
-  from someone else as independent verification. Say which one it is.
+- Treat a verification note from the assignee as a self-report (supporting
+  only, never enough for Proven), and a note from someone else as
+  independent verification. Say which one it is. Questions ("Can you
+  verify?"), requests, negations ("Not tested") and rejections ("Do not
+  release", "Not approved") are not verification; quote the latest
+  record from `deterministicEvaluation.verification`.
 - Cross-check your reading against the deterministic evaluation in the
   bundle. If you disagree with it, say so and point at the evidence that
   changes the conclusion.
@@ -112,9 +117,12 @@ You are replaying, not predicting. Rules:
   as approximate and never present one as the first visible date. If
   `earliestVisible.date` is null, say the first visible date cannot be
   determined from exact-dated signals in the window.
-- `reversalImpact` counts exact-dated signals 7 days before/after each
-  reversal. Quote it as what followed, never as what the reversal
-  caused; if `sufficientData` is false, say the windows are partial.
+- `reversalImpact` compares the 7 days before and after each reversal,
+  the reversal itself excluded. Lead with reopened, newBlocked,
+  furtherReversals and `reviewWaitMedianHours`; `signals` is secondary.
+  Quote it as what followed, never as what the reversal caused; if
+  `sufficientData` is false, say the windows are partial; if a review
+  wait median is null, do not claim a review-wait change.
 - The bundle covers the most recent issues only. If `collection.truncated`
   is true, say the replay is based on the most recent `collection.count`
   issues and older signals may sit outside the window. If

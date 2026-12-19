@@ -93,7 +93,7 @@ async function evidenceBundle(issueKey) {
     decisionWarnings: cited.decisionWarnings,
     citations: cited.citations,
     notes: [
-      'A remote link or attachment proves it exists, not that its contents were verified. Proven requires an artifact plus checked criteria or a verification comment; an attachment alone is Claimed only.',
+      'A remote link or attachment proves it exists, not that its contents were verified. Proven requires an artifact plus checked criteria or an independent (non-assignee) verification comment; an attachment alone is Claimed only. Verification comments are classified (verified / rejected / not verified / requested): negations, questions and requests are not sign-offs, the latest decisive record wins, and a rejection on a Done or In Review issue makes it Contradicted. The assignee\'s own "verified" is supporting context only.',
       'Pull-request merge state is not available; never claim a PR is merged from this bundle.',
       'Cite every factual claim with its citation ID (for example [verdict-1], [sig-2], [guard-1]), then pass the draft to verify-citations before answering.',
     ],
@@ -180,7 +180,7 @@ async function blackBoxBundle(projectKey) {
       'Decision extraction is pattern-based; a missing decision signal does not prove no decision was made.',
       'Replay only signals present in the timeline. Do not invent dates, causes, or people.',
       'Lead with earliestVisible: it is computed deterministically from exact-dated core signals only (reversal, reopen, changelog-dated block; a scope surge counts only after the initial 30-day creation window). Estimated-date signals (dateConfidence: estimated) must be described as approximate and never as the first visible date.',
-      'reversalImpact counts exact-dated signals 7 days before/after each reversal. It is a temporal comparison, not proof of causation; if sufficientData is false, say the windows are partial.',
+      'reversalImpact compares the 7 days before and after each reversal (the reversal itself excluded): reopened, newBlocked, furtherReversals and the median review dwell time (reviewWaitMedianHours, review stays started in that window) are the headline metrics; signals is secondary context. It is a temporal comparison, not proof of causation; if sufficientData is false, say the windows are partial; if a reviewWaitMedianHours is null, do not claim a review-wait change.',
       'Cite every factual claim with its citation ID (for example [sig-3], [area-1]), then pass the draft to verify-citations before answering.',
     ],
   };

@@ -6,8 +6,10 @@ WobbleKit is a flight recorder for Jira projects. Like an aircraft
 black box, it records the signals a project emits — scope additions, status
 transitions, reopened issues, blocked work, decision reversals, and Done
 claims with no evidence behind them — and replays them as one causal story:
-*"On March 4, a direction the team had rejected quietly came back. Review
-waits doubled from that day."*
+*"On October 8, a direction the team had rejected quietly came back. In the
+week after, an issue reopened, work got blocked, and the median review wait
+went from 24 to 60 hours."* (That sentence is what the built-in sample
+incident computes — see **Replay a sample incident** below.)
 
 It does not predict the future. It rewinds a project that already wobbled and
 shows the earliest date the wobble was visible in the signals. Replay is
@@ -31,13 +33,18 @@ we first see it?* The product is ordered the way a post-mortem runs:
   *earliest visible wobble*: the earliest exact-dated core signal
   (reversal, reopen, or changelog-dated block), with a scope surge of
   3+ issues in a day counting only after the initial 30-day creation
-  window — a seeding/sample-data burst is not a wobble. Estimated-date
+  window — a seeding/sample-data burst is not a wobble. The 3-per-day
+  surge threshold is an empirical rule of thumb, not a calibrated
+  value; the UI says so too. Estimated-date
   signals are labelled and excluded from that calculation, never
   silently dated.
 - **Explain** — why? ProveDone evidence verdicts, decision context,
-  knowledge concentration, and before/after counts around each reversal
-  (exact-dated signals, 7 days each side; temporal, not causal, and
-  flagged partial when the window is short).
+  knowledge concentration, and a before/after comparison around each
+  reversal: 7 days each side, the reversal itself excluded, led by
+  reopened issues, newly blocked work, further reversals, and the
+  median review wait (time issues sat in a review status, from exact
+  changelog transitions); the all-signals count is secondary. Temporal,
+  not causal, and flagged partial when the window is short.
 - **Prevent** — how does it not happen again? Decision Guard warnings,
   the optional workflow gate, and the leave simulator's handover risk.
 
@@ -52,9 +59,20 @@ verification comments, and return one verdict — `Proven`, `Claimed only`,
 `Contradicted`, or `Not ready` — led by the one line that changes the
 conclusion. **Proven requires corroboration**: an artifact (link or
 attachment — both only prove existence, contents are never verified)
-plus checked acceptance criteria or a verification comment. A lone
-`random.txt` attachment is *evidence attached*, not proof, and stays
-`Claimed only`. One button turns each evidence gap into a subtask, skipping gaps
+plus checked acceptance criteria or an **independent** verification
+comment. A lone `random.txt` attachment is *evidence attached*, not
+proof, and stays `Claimed only`.
+
+Verification comments are read, not keyword-matched. Each comment is
+classified as *verified*, *rejected* (failed, rejected, "Do not release",
+"Not approved", 반려, 실패), *not verified* ("Not tested", 미검증,
+검증 안 됨), or *requested* (questions and requests: "Can you verify?",
+"Please test", 확인 부탁드립니다). Only a sign-off from someone other
+than the assignee counts toward Proven; the assignee's own "verified" is
+shown as supporting context. When records conflict, the latest decisive
+one wins (an edited comment is ordered by its edit time) and the panel
+shows it. A rejection on a Done or In Review issue makes it
+`Contradicted`. One button turns each evidence gap into a subtask, skipping gaps
 that already have an open subtask. Unsupported Done claims piling up is
 itself a wobble signal.
 
@@ -96,6 +114,25 @@ comment does not break sole knowledge. The project page also renders the whole
 **knowledge map (R&R)**: per area the primary holder, the backup (or none),
 and sole-knowledge flags; per person the areas they hold and their open
 load.
+
+## Replay a sample incident
+
+The project page opens with a choice: **Analyze this project** or
+**Replay a sample incident**. The sample is a fictional 21-day project
+(issues `SAMPLE-1` … `SAMPLE-9`), labelled as fictional on every screen,
+for sites with no project history yet. Its day-by-day story is written
+by hand so you know what to look for — Day 1 start, Day 4 technical
+decision, Day 8 reversal, Day 10 block, Day 12 Done with thin evidence,
+Day 14 reopen, Day 18 the only payments holder goes on leave, Day 21
+release slips — but every verdict, date and count shown for it is
+computed by the same functions that analyse a real project
+(`summarizeBlackBox`, `evaluateEvidence`, `simulateLeave`). Expected
+result: earliest visible wobble on Day 8 (the Day 1 creation burst is
+excluded as seeding), in the week after the reversal one reopen, one new
+block and median review wait 24h → 60h, the Day 12 Done claim `Claimed
+only` (assignee self-test plus a question) turning `Contradicted` on Day
+13 ("Not tested on staging. Do not release."), and a high-risk leave
+simulation for Mina.
 
 ## Leave simulator
 
@@ -154,8 +191,10 @@ opt in, demonstrated in the video.
 - **Honesty rules.** A remote link or attachment proves it exists, not
   that its contents were verified; Proven therefore needs a second,
   independent kind of evidence. Signal dates carry a confidence label:
-  changelog and comment timestamps are exact, description decisions and
-  current blocker state are estimated and marked as such. Pull-request merge state is not readable through
+  changelog timestamps and unedited comments are exact; edited comments
+  (Jira keeps no comment edit history, so the text may postdate the
+  creation time), description decisions and current blocker state are
+  estimated and marked as such. Pull-request merge state is not readable through
   the public Jira REST API, so the app says "linked", never "merged".
   Decision extraction is pattern-based; missing a decision is better than
   inventing one.
@@ -183,6 +222,9 @@ opt in, demonstrated in the video.
 
 ## Judge test instructions (5 minutes)
 
+0. **No history yet?** Open the WobbleKit page and choose **Replay a
+   sample incident** — a labelled, fictional project analysed by the real
+   code. Everything below also works on it.
 1. **Replay.** Open the WobbleKit page in a project with some
    history. Read the header line (reopened count, decision reversals,
    sole-knowledge areas), then scan the signal timeline for a cluster.
@@ -251,6 +293,18 @@ The manifest declares one `rovo:mcp` module (`provedone-mcp`, displayed as
    `app.id` in `manifest.yml`) and completes an OAuth consent flow scoped to
    sites where the app is installed.
 
+## Tests
+
+`npm test` runs the node:test suites for the rule engines (no Jira
+needed). Latest run, 2026-12-19, Node 22: **96 tests, 96 pass, 0 fail**.
+They include the second-round review counterexamples: negations ("Not
+tested. Do not release."), questions ("Can you verify?"), "Not approved",
+Korean 안 됨 / 미검증 / 반려, conflicting records (latest wins),
+assignee self-verification (never Proven alone), edited comments
+(estimated, excluded from the earliest-visible date), reversal window
+boundaries (reversal excluded; `[t-7d, t)` before, `[t, t+7d)` after),
+review dwell time, and the sample incident.
+
 ## Development
 
 Prerequisites: Node.js 22.23.4+ or 24.22.1+, Forge CLI, an Atlassian account.
@@ -260,7 +314,7 @@ npm install -g @forge/cli
 forge login            # Atlassian email + API token (Forge scopes)
 forge site provision   # free 90-day demo site with Rovo Enterprise
 npm install
-npm test               # node:test unit tests for the rule engines
+npm test               # node:test unit tests for the rule engines (96)
 forge lint
 forge deploy -e development
 forge install --demo-site --product jira -e development
@@ -282,8 +336,13 @@ Layout:
 - `src/core/collect.js` / `collectProject.js` — Jira REST evidence and
   project signal collection.
 - `src/core/evaluate.js` — ProveDone verdict rules (unit-tested).
+- `src/core/verification.js` — verification-comment classification
+  (verified / rejected / not verified / requested, latest record wins).
 - `src/core/blackbox.js` — timeline, decision extraction, knowledge
-  concentration, leave simulation (unit-tested).
+  concentration, review dwell time, reversal before/after, leave
+  simulation (unit-tested).
+- `src/core/commentDates.js` — exact vs. estimated comment dates.
+- `src/core/sampleIncident.js` — the labelled sample incident.
 - `src/core/pagination.js` — bounded, time-budgeted issue collection
   with honest truncation reporting (unit-tested).
 - `src/resolvers/index.js` — panel and project-page resolvers.
@@ -315,8 +374,16 @@ Layout:
   estimated from the issue's last edit and excluded from the
   earliest-visible calculation. Current blocker state is likewise
   estimated unless the changelog records when the link was added.
-- Verification comments are a weak signal by design and are labelled as
-  self-reported when they come from the assignee.
+- Verification comments are classified by patterns (English and Korean),
+  not understood. Unusual phrasing can be misread; the rules lean
+  conservative, so doubtful comments are not counted as sign-offs.
+  The assignee's own verification is supporting context only.
+- Review dwell time needs a workflow status whose name contains
+  "review" (or 검토/리뷰). Teams without a review status get no
+  review-wait comparison, and the page does not invent one.
+- The timeline collapses consecutive identical events (same issue, kind
+  and detail) into one with a repeat count; before/after counts count
+  the collapsed event once.
 - The "Ask WobbleKit in Rovo" button uses the Forge bridge
   `rovo.open()` API (Preview). If it cannot open, the panel tells the user
   how to reach the agent manually.

@@ -142,7 +142,7 @@ test('Empty/missing evidence object does not throw', () => {
   assert.ok(Array.isArray(result.gaps));
 });
 
-test('Self-reported verification is labelled as such', () => {
+test('Self-reported verification is labelled as such and only supporting', () => {
   const result = evaluateEvidence({
     ...prove2,
     comments: [
@@ -150,8 +150,9 @@ test('Self-reported verification is labelled as such', () => {
     ],
   });
   const signal = result.signals.find((s) => s.key === 'verification');
-  assert.equal(signal.state, 'pass');
-  assert.match(signal.detail, /self-report/);
+  assert.equal(signal.state, 'warn');
+  assert.match(signal.detail, /Self-reported/);
+  assert.match(signal.detail, /not counted toward Proven/);
 });
 
 test('random.txt attachment alone is Claimed only, not Proven', () => {

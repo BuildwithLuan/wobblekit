@@ -4,6 +4,7 @@
 import api, { route } from '@forge/api';
 import { adfToPlainText } from './collect.js';
 import { collectPages } from './pagination.js';
+import { commentDateInfo } from './commentDates.js';
 
 const FIELDS = [
   'summary', 'status', 'assignee', 'reporter', 'created', 'updated', 'duedate',
@@ -26,7 +27,7 @@ function normalizeIssue(issue) {
   const comments = (fields.comment?.comments || []).slice(-10).map((c) => ({
     author: c.author?.displayName || 'unknown',
     authorAccountType: c.author?.accountType || null,
-    created: c.created || null,
+    ...commentDateInfo(c),
     text: adfToPlainText(c.body).slice(0, MAX_COMMENT_CHARS),
   }));
 

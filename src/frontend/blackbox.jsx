@@ -36,6 +36,15 @@ const SIGNAL_APPEARANCE = {
 
 const RISK_APPEARANCE = { low: 'success', medium: 'moved', high: 'removed' };
 
+const VERDICT_APPEARANCE = {
+  Proven: 'success',
+  'Claimed only': 'moved',
+  Contradicted: 'removed',
+  'Not ready': 'default',
+};
+
+const hours = (value) => (value === null || value === undefined ? 'n/a' : `${value}h`);
+
 const dateOnly = (iso) => (iso ? String(iso).slice(0, 10) : '');
 
 // "Ana (3)" for assignees; comment-only holders show their comment
@@ -51,6 +60,9 @@ const holderLabel = (holder, bare = false) => {
 const App = () => {
   const context = useProductContext();
   const projectKey = context?.extension?.project?.key;
+  // null = start screen; 'project' = analyse this project; 'sample' =
+  // replay the fictional sample incident with the same analysis code.
+  const [mode, setMode] = useState(null);
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [person, setPerson] = useState(null);
@@ -59,17 +71,25 @@ const App = () => {
   const [simulation, setSimulation] = useState(null);
 
   useEffect(() => {
-    if (!projectKey) return;
+    if (!mode) return;
+    if (mode === 'project' && !projectKey) return;
     let cancelled = false;
+    setData(null);
+    setError(null);
+    setSimulation(null);
+    const payload = mode === 'sample' ? { sample: true } : { projectKey };
 
     // First load can hit a resolver cold start ("Failed to fetch").
     // Retry once after a short pause before showing an error.
     const load = (attempt) =>
-      invoke('getBlackBox', { projectKey })
+      invoke('getBlackBox', payload)
         .then((result) => {
           if (cancelled) return;
           if (result?.error) setError(result.error);
-          else setData(result);
+          else {
+            setData(result);
+            if (result?.sample && result.leave?.simulation) setSimulation(result.leave.simulation);
+          }
         })
         .catch((e) => {
           if (cancelled) return;
@@ -86,23 +106,52 @@ const App = () => {
     return () => {
       cancelled = true;
     };
-  }, [projectKey]);
+  }, [mode, projectKey]);
 
   const peopleOptions = useMemo(
     () => (data?.summary?.people || []).map((name) => ({ label: name, value: name })),
     [data],
   );
 
-  if (error) {
+  if (!mode) {
     return (
-      <SectionMessage appearance="error" title="WobbleKit could not load">
-        <Text>{error}</Text>
-      </SectionMessage>
+      <Stack space="space.200">
+        <Heading size="large">WobbleKit</Heading>
+        <Text>Why did this project wobble, and when could we first see it? Choose what to replay.</Text>
+        <Inline space="space.100">
+          <Button appearance="primary" onClick={() => setMode('project')} isDisabled={!projectKey}>
+            Analyze this project{projectKey ? ` (${projectKey})` : ''}
+          </Button>
+          <Button onClick={() => setMode('sample')}>Replay a sample incident</Button>
+        </Inline>
+        <Text>
+          The sample is a fictional 21-day project, clearly labelled, analysed by the same
+          functions as a real replay. Use it on a site with no project history yet.
+        </Text>
+      </Stack>
     );
   }
-  if (!data) return <Text>Rewinding the project…</Text>;
+
+  const backButton = (
+    <Button appearance="subtle" onClick={() => setMode(null)}>
+      Back to start
+    </Button>
+  );
+
+  if (error) {
+    return (
+      <Stack space="space.100">
+        <SectionMessage appearance="error" title="WobbleKit could not load">
+          <Text>{error}</Text>
+        </SectionMessage>
+        {backButton}
+      </Stack>
+    );
+  }
+  if (!data) return <Text>{mode === 'sample' ? 'Loading the sample incident…' : 'Rewinding the project…'}</Text>;
 
   const { summary, issues } = data;
+  const isSample = Boolean(data.sample);
   const timeline = [...summary.timeline].reverse().slice(0, 40);
 
   const runSimulation = () => {
@@ -113,7 +162,32 @@ const App = () => {
   return (
     <Stack space="space.300">
       <Stack space="space.100">
-        <Heading size="large">WobbleKit — {data.projectKey}</Heading>
+        <Inline space="space.100" alignBlock="center">
+          <Heading size="large">
+            WobbleKit — {isSample ? 'SAMPLE INCIDENT (fictional data)' : data.projectKey}
+          </Heading>
+          {backButton}
+        </Inline>
+        {isSample && (
+          <SectionMessage appearance="discovery" title="Sample incident — not your project">
+            <Text>
+              Fictional issues SAMPLE-1 … SAMPLE-9 over 21 days. The story beats below are
+              written by hand so you know what to look for; every verdict, date and count on
+              this page is computed from the sample issues by the same functions that analyse
+              a real project.
+            </Text>
+          </SectionMessage>
+        )}
+        {isSample && (
+          <Stack space="space.050">
+            <Strong>Story beats (scripted)</Strong>
+            {(data.story || []).map((beat) => (
+              <Text key={beat.day}>
+                Day {beat.day} ({beat.date}) — {beat.text}
+              </Text>
+            ))}
+          </Stack>
+        )}
         <Text>
           Why did this project wobble, and when could we first see it?{' '}
           {summary.issueCount} issues · {summary.openCount} open · {summary.doneCount} done ·{' '}
@@ -132,11 +206,16 @@ const App = () => {
               {summary.earliestVisible.date} — {summary.earliestVisible.detail}.{' '}
               {summary.earliestVisible.basis}
             </Text>
+            <Text>
+              A scope surge means 3+ new issues on one day — an empirical threshold, not a
+              calibrated one.
+            </Text>
           </SectionMessage>
         ) : (
           <Text>
             Earliest visible wobble: not determinable from exact-dated key signals in
-            this window. {summary.earliestVisible?.basis || ''}
+            this window. {summary.earliestVisible?.basis || ''} (A scope surge means 3+ new
+            issues on one day — an empirical threshold, not a calibrated one.)
           </Text>
         )}
         {!summary.hasDecisionRecords && (
@@ -174,17 +253,41 @@ const App = () => {
         <Stack space="space.100">
           <Heading size="medium">Before / after each decision reversal</Heading>
           <Text>
-            Exact-dated signals in the 7 days before and after. Temporal comparison,
-            not proof of causation.
+            The 7 days before vs. the 7 days after, the reversal itself excluded. Reopened,
+            newly blocked, further reversals and median review wait (review stays that
+            started in each window) come first; all signals is secondary context. Temporal
+            comparison, not proof of causation.
           </Text>
           {summary.reversalImpact.map((impact) => (
             <Text key={`${impact.issueKey}-${impact.at}`}>
               {impact.date} {impact.issueKey}: reopened {impact.before.reopened} →{' '}
-              {impact.after.reopened}, blocked {impact.before.blocked} →{' '}
-              {impact.after.blocked}, signals {impact.before.signals} →{' '}
-              {impact.after.signals}
+              {impact.after.reopened} · new blocks {impact.before.newBlocked} →{' '}
+              {impact.after.newBlocked} · further reversals {impact.before.furtherReversals} →{' '}
+              {impact.after.furtherReversals} · median review wait{' '}
+              {hours(impact.before.reviewWaitMedianHours)} →{' '}
+              {hours(impact.after.reviewWaitMedianHours)}
+              {impact.reviewWaitRatio ? ` (×${impact.reviewWaitRatio})` : ''} · all signals{' '}
+              {impact.before.signals} → {impact.after.signals}
               {impact.sufficientData ? '' : ' (partial windows — timeline coverage is shorter than 7 days on one side)'}
             </Text>
+          ))}
+        </Stack>
+      )}
+
+      {isSample && (data.doneClaims || []).length > 0 && (
+        <Stack space="space.100">
+          <Heading size="medium">ProveDone on the sample Done claim</Heading>
+          <Text>The same verdict rules as the issue panel, on SAMPLE-5 as it stood each day.</Text>
+          {data.doneClaims.map((claim) => (
+            <Inline key={claim.day} space="space.100" alignBlock="center">
+              <Text>
+                Day {claim.day} · {claim.issueKey}
+              </Text>
+              <Lozenge appearance={VERDICT_APPEARANCE[claim.evaluation.verdict] || 'default'}>
+                {claim.evaluation.verdict}
+              </Lozenge>
+              <Text>{claim.evaluation.headline}</Text>
+            </Inline>
           ))}
         </Stack>
       )}

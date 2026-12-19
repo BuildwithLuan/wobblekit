@@ -1,0 +1,223 @@
+// Verification-comment reading for ProveDone.
+//
+// Pure functions, no I/O. A comment that merely contains the word
+// "verified" is not a verification: "Not tested. Do not release.",
+// "Can you verify?" and "Not approved" all mention verification words and
+// none of them is a sign-off. Each comment is read clause by clause and
+// classified as one of:
+//
+//   verified   — a positive sign-off ("Verified on staging", "테스트 완료")
+//   rejected   — failure or rejection ("tests failed", "Do not release",
+//                "Not approved", "반려", "실패")
+//   unverified — verification explicitly negated ("not tested yet",
+//                "미검증", "검증 안 됨")
+//   requested  — a question or a request for verification ("Can you
+//                verify?", "Please test", "확인 부탁드립니다")
+//   none       — no verification language at all
+//
+// Priority inside one comment is rejected > unverified > verified >
+// requested: "verified on Android, failed on iOS" is a rejection.
+//
+// Across comments the latest decisive record (verified / rejected /
+// unverified) wins — a later "Verified after the fix" supersedes an
+// earlier "tests failed", and a later "regression found" supersedes an
+// earlier "LGTM". Comment order uses the edit time when the comment was
+// edited, because the text we can read is the edited text.
+//
+// Pattern-based and deliberately conservative: when in doubt a comment is
+// not a sign-off.
+
+export const VERIFICATION_CLASSES = {
+  VERIFIED: 'verified',
+  REJECTED: 'rejected',
+  UNVERIFIED: 'unverified',
+  REQUESTED: 'requested',
+  NONE: 'none',
+};
+
+const C = VERIFICATION_CLASSES;
+
+// Positive verification vocabulary (matched per clause).
+const VERIFY_EN =
+  /\b(verified|verify|verifying|tested|test(?:s)? pass(?:ed|es)?|qa pass(?:ed)?|approved?|reviewed|confirmed|checked|lgtm|signed off|sign-off)\b/i;
+const VERIFY_KO = /(검증|확인|승인|테스트\s*(?:완료|통과|했|함)|리뷰\s*완료|검토\s*완료)/;
+
+// Explicit rejection phrases. Several contain a negator themselves, so
+// they are matched before the generic negation logic.
+const REJECT_PHRASES_EN =
+  /\b(do not|don't|dont|cannot|can't|won't|must not|should not|shouldn't)\s+(release|ship|merge|deploy|close|approve|go live)\b|\bnot\s+(approved|accepted|ready to (?:ship|release|merge))\b|\b(no-go|no go|hold the release|send(?:ing)? (?:it )?back|changes requested|request(?:ing|ed)? changes)\b/i;
+const REJECT_PHRASES_KO =
+  /(반려|승인\s*불가|미승인|불합격|배포\s*(?:금지|보류|하지\s*마)|릴리스\s*(?:금지|보류)|머지\s*(?:금지|보류)|재작업|되돌려|돌려보냅)/;
+
+// Failure vocabulary: a failure term that is itself negated ("no
+// failures", "nothing failed", "didn't fail") is not a failure.
+const FAILURE_EN =
+  /\b(fail(?:s|ed|ing|ure|ures)?|reject(?:s|ed)?|broken|breaks|regression(?:s)?|crash(?:es|ed|ing)?|does(?:n't| not) work|not working|bug(?:s)? found|still (?:broken|failing|reproduces))\b/i;
+const FAILURE_KO = /(실패|오류\s*(?:발생|남|재현)|깨짐|깨져|재현됨|안\s*됨|안\s*돼|안\s*되(?:네|요|고)|동작\s*안|작동\s*안|버그\s*발견)/;
+
+// English negators that flip a following verification or failure word.
+const NEGATOR_EN =
+  /\b(not|never|no|none|nothing|without|cannot|can't|couldn't|didn't|don't|doesn't|hasn't|haven't|isn't|wasn't|weren't|won't|yet to|unable to|zero|0)\b/i;
+// Korean negation is mostly postfixed to the verb, plus a 미- prefix.
+const UNVERIFIED_KO =
+  /(미\s*(?:검증|확인|테스트)|(?:검증|확인|테스트|승인|리뷰|검토)\s*(?:을|를|이|가|은|는)?\s*(?:안|못|않|없|전|아직|필요|예정|대기|중)|아직\s*(?:검증|확인|테스트|승인))/;
+const UNVERIFIED_EN = /\b(untested|unverified|unreviewed|unconfirmed|not yet (?:tested|verified|reviewed|approved))\b/i;
+
+// Requests and questions.
+const REQUEST_EN =
+  /^\s*(?:@\S+\s+)?(?:can|could|would|will|did|has|have|is|was|does|should)\s+(?:you|someone|anyone|we|it|this|they|qa)\b|^\s*(?:@\S+\s+)?(?:please|pls|plz|kindly)\b|\b(?:needs?|requires?|waiting (?:for|on)|pending|awaiting|ready for|request(?:ing)?)\s+(?:a\s+|an\s+)?(?:review|verification|testing|qa|approval|sign-?off|test)\b|\b(?:needs?|requires?) to be (?:verified|tested|reviewed|approved)\b/i;
+const REQUEST_KO =
+  /(부탁|요청|해\s*주세요|해주세요|해\s*주실|해주실|해\s*주시|해주시|바랍니다|필요합니다|가능할까요|가능한가요|나요|까요|습니까|했어요\s*\?|됐나요|되었나요)/;
+
+function sentencesOf(text) {
+  // Keep the terminator so questions stay recognizable.
+  return String(text || '')
+    .split(/(?<=[.!?。？！])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function clausesOf(sentence) {
+  return sentence
+    .split(/[,;:]|\s+(?:but|however|although|though|yet)\s+|\s+(?:하지만|그러나|다만)\s+/i)
+    .map((c) => c.trim())
+    .filter(Boolean);
+}
+
+// True when a negator appears within `window` words before the match.
+function negatedBefore(clause, match, window = 3) {
+  if (!match) return false;
+  const before = clause.slice(0, match.index).trim().split(/\s+/).filter(Boolean);
+  const scope = before.slice(-window).join(' ');
+  return NEGATOR_EN.test(scope);
+}
+
+function classifyClause(clause) {
+  if (REJECT_PHRASES_EN.test(clause) || REJECT_PHRASES_KO.test(clause)) return C.REJECTED;
+
+  if (UNVERIFIED_EN.test(clause) || UNVERIFIED_KO.test(clause)) {
+    // "아직 확인 중" / "검증 필요" read as requests, not as a negation of
+    // something that happened.
+    if (/(필요|예정|대기|중)/.test(clause) && !/(안|못|않|없|미)/.test(clause)) {
+      return C.REQUESTED;
+    }
+    return C.UNVERIFIED;
+  }
+
+  const failure = clause.match(FAILURE_EN);
+  if (failure && !negatedBefore(clause, failure)) return C.REJECTED;
+  if (FAILURE_KO.test(clause)) return C.REJECTED;
+
+  const verify = clause.match(VERIFY_EN);
+  if (verify) {
+    return negatedBefore(clause, verify) ? C.UNVERIFIED : C.VERIFIED;
+  }
+  if (VERIFY_KO.test(clause)) return C.VERIFIED;
+  return C.NONE;
+}
+
+const PRIORITY = [C.REJECTED, C.UNVERIFIED, C.VERIFIED, C.REQUESTED, C.NONE];
+
+// Classifies one comment's text. Returns { class, excerpt }.
+export function classifyVerificationComment(text) {
+  const found = [];
+  for (const sentence of sentencesOf(text)) {
+    const isQuestion = /[?？]\s*$/.test(sentence);
+    const isRequest = REQUEST_EN.test(sentence) || REQUEST_KO.test(sentence);
+    for (const clause of clausesOf(sentence)) {
+      let cls = classifyClause(clause);
+      // A question or request about verification is not a verification.
+      // Failures stay failures even inside a question ("Why did tests fail?"
+      // still reports a failure).
+      if ((cls === C.VERIFIED || cls === C.UNVERIFIED) && (isQuestion || isRequest)) {
+        cls = C.REQUESTED;
+      }
+      if (cls === C.NONE && (isQuestion || isRequest) && /(verif|test|review|approv|qa|검증|확인|테스트|승인|리뷰|검토)/i.test(clause)) {
+        cls = C.REQUESTED;
+      }
+      if (cls !== C.NONE) found.push({ cls, excerpt: sentence.slice(0, 160) });
+    }
+  }
+  for (const cls of PRIORITY) {
+    const hit = found.find((f) => f.cls === cls);
+    if (hit) return { class: cls, excerpt: hit.excerpt };
+  }
+  return { class: C.NONE, excerpt: null };
+}
+
+function commentTime(comment) {
+  const t = new Date(comment.updated || comment.created || 0).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
+const DECISIVE = new Set([C.VERIFIED, C.REJECTED, C.UNVERIFIED]);
+
+// Reads all comments and returns the effective verification state:
+// {
+//   state: 'verified' | 'rejected' | 'unverified' | 'requested' | 'none',
+//   latest: { author, created, updated, class, excerpt, independent },
+//   independent: boolean,   // state 'verified' backed by a non-assignee
+//   selfOnly: boolean,      // state 'verified' only by the assignee
+//   superseded: [records],  // earlier decisive records that disagree
+//   records: [records],     // every classified comment, oldest first
+// }
+export function readVerification(comments, assigneeAccountId) {
+  const records = (comments || [])
+    .map((comment, index) => {
+      const { class: cls, excerpt } = classifyVerificationComment(comment.text);
+      return {
+        index,
+        author: comment.author || 'unknown',
+        authorAccountId: comment.authorAccountId || null,
+        created: comment.created || null,
+        updated: comment.updated || null,
+        class: cls,
+        excerpt,
+        // Unknown author ids are never treated as independent.
+        independent: Boolean(
+          comment.authorAccountId && comment.authorAccountId !== assigneeAccountId,
+        ),
+        at: commentTime(comment),
+      };
+    })
+    .filter((r) => r.class !== C.NONE)
+    .sort((a, b) => a.at - b.at || a.index - b.index);
+
+  const decisive = records.filter((r) => DECISIVE.has(r.class));
+  const latest = decisive[decisive.length - 1] || null;
+
+  if (!latest) {
+    const request = records.filter((r) => r.class === C.REQUESTED).pop() || null;
+    return {
+      state: request ? C.REQUESTED : C.NONE,
+      latest: request,
+      independent: false,
+      selfOnly: false,
+      superseded: [],
+      records,
+    };
+  }
+
+  const superseded = decisive.filter((r) => r !== latest && r.class !== latest.class);
+
+  if (latest.class !== C.VERIFIED) {
+    return { state: latest.class, latest, independent: false, selfOnly: false, superseded, records };
+  }
+
+  // Verified: only sign-offs after the last negative record count, and an
+  // independent one among them is what makes it evidence.
+  let lastNegativeIndex = -1;
+  decisive.forEach((r, i) => {
+    if (r.class !== C.VERIFIED) lastNegativeIndex = i;
+  });
+  const validSignOffs = decisive.slice(lastNegativeIndex + 1).filter((r) => r.class === C.VERIFIED);
+  const independentSignOff = validSignOffs.filter((r) => r.independent).pop() || null;
+  return {
+    state: C.VERIFIED,
+    latest: independentSignOff || latest,
+    independent: Boolean(independentSignOff),
+    selfOnly: !independentSignOff,
+    superseded,
+    records,
+  };
+}

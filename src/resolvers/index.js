@@ -16,6 +16,7 @@ import {
   extractDecisions,
   summarizeBlackBox,
 } from '../core/blackbox.js';
+import { replaySampleIncident } from '../core/sampleIncident.js';
 
 // Decision Guard: collect decision records from the project's recent
 // issues (a 50-issue window; the project page replays up to 100) and
@@ -162,6 +163,11 @@ resolver.define('createEvidenceTasks', async (req) => {
 // WobbleKit page: signal timeline, knowledge concentration, and the
 // normalized issues the leave simulator runs on client-side.
 resolver.define('getBlackBox', async (req) => {
+  // "Replay a sample incident": fictional data, analysed by the same
+  // functions as a real project, always flagged sample: true.
+  if (req?.payload?.sample) {
+    return replaySampleIncident();
+  }
   const projectKey =
     req?.payload?.projectKey ||
     req?.context?.extension?.project?.key ||

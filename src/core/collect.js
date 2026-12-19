@@ -164,6 +164,9 @@ export async function collectEvidence(issueKey, client = 'asUser') {
     authorAccountId: c.author?.accountId || null,
     authorAccountType: c.author?.accountType || null,
     created: c.created || null,
+    // Edit time orders verification records: the readable text is the
+    // edited text.
+    updated: c.updated || null,
     text: adfToPlainText(c.body).slice(0, MAX_COMMENT_CHARS),
   }));
 

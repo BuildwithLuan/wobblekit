@@ -6,7 +6,7 @@
 //   assignee, assigneeAccountId, created, updated, duedate,
 //   components: [name], labels: [name],
 //   description: 'plain text',
-//   comments: [{ author, created, text }],
+//   comments: [{ author, created, updated, edited, dateConfidence, text }],
 //   blockers: [{ key, summary, statusCategory }],   // issues blocking this one
 //   changelog: [{ created, author, items: [{ field, fromString, toString }] }],
 // }
@@ -144,9 +144,13 @@ export function extractDecisions(issue) {
       kind: 'comment',
       author: c.author || null,
       created: c.created || null,
-      // Comment creation time is a real timestamp for the record.
-      dateConfidence: c.created ? 'exact' : 'estimated',
-      dateSource: c.created ? 'comment-created' : 'comment (no timestamp)',
+      // Comment creation time is a real timestamp only for an unedited
+      // comment. An edited comment (collectProject sets dateConfidence
+      // from created vs updated) may have gained this text at any time
+      // up to the edit, with no edit history to tell, so it is estimated.
+      dateConfidence: c.dateConfidence || (c.created && !c.edited ? 'exact' : 'estimated'),
+      dateSource:
+        c.dateSource || (c.created ? (c.edited ? 'comment-created (edited; no edit history)' : 'comment-created') : 'comment (no timestamp)'),
       text: c.text || '',
     })),
   ];
@@ -431,6 +435,8 @@ function transitionEvents(issue) {
         kind: reopened ? 'reopened' : 'status-transition',
         issueKey: issue.key,
         summary: issue.summary,
+        from,
+        to,
         detail: reopened
           ? `${issue.key} reopened: ${from} → ${to}`
           : `${issue.key} moved ${from} → ${to}`,
@@ -971,14 +977,70 @@ export function earliestVisible(timeline) {
   };
 }
 
+// --- Review dwell time ---------------------------------------------------------
+//
+// How long work sat in a review status, from exact changelog status
+// transitions: a stay starts when an issue moves into a status whose
+// name contains "review" (or 검토/리뷰) and ends when it moves out.
+// Stays still open at the end of the collected timeline are reported
+// as open and kept out of medians — their length is not known yet.
+const REVIEW_STATUS = /review|검토|리뷰/i;
+
+export function reviewStays(timeline) {
+  const byIssue = new Map();
+  for (const e of timeline || []) {
+    if (e.dateConfidence !== 'exact' || !e.at || !e.to) continue;
+    if (e.kind !== 'status-transition' && e.kind !== 'reopened') continue;
+    if (!byIssue.has(e.issueKey)) byIssue.set(e.issueKey, []);
+    byIssue.get(e.issueKey).push(e);
+  }
+  const stays = [];
+  for (const [issueKey, events] of byIssue) {
+    events.sort((x, y) => new Date(x.at).getTime() - new Date(y.at).getTime());
+    let enteredAt = null;
+    for (const e of events) {
+      const intoReview = REVIEW_STATUS.test(e.to) && !REVIEW_STATUS.test(e.from || '');
+      const outOfReview = REVIEW_STATUS.test(e.from || '') && !REVIEW_STATUS.test(e.to);
+      if (intoReview && enteredAt === null) {
+        enteredAt = e.at;
+      } else if (outOfReview && enteredAt !== null) {
+        const hours = (new Date(e.at).getTime() - new Date(enteredAt).getTime()) / 3600000;
+        stays.push({ issueKey, enteredAt, exitedAt: e.at, hours, open: false });
+        enteredAt = null;
+      }
+    }
+    if (enteredAt !== null) {
+      stays.push({ issueKey, enteredAt, exitedAt: null, hours: null, open: true });
+    }
+  }
+  return stays.sort((x, y) => new Date(x.enteredAt).getTime() - new Date(y.enteredAt).getTime());
+}
+
+function median(values) {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((x, y) => x - y);
+  const mid = Math.floor(sorted.length / 2);
+  const value = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return Math.round(value * 10) / 10;
+}
+
 // --- Reversal impact (before / after) ------------------------------------------
 //
-// Counts exact-dated signals in the 7 days before and after each
-// exact-dated decision reversal. Temporal, not causal: the numbers say
-// what followed, never what the reversal caused. When the collected
-// timeline does not cover a full window, sufficientData is false and
-// the counts are partial — surfaces must say so instead of implying a
-// clean comparison.
+// For each exact-dated decision reversal, compares the 7 days before with
+// the 7 days after. Windows are half-open: before = [t - 7d, t),
+// after = [t, t + 7d). The reversal event itself is excluded from both
+// sides — it is the event being examined, not something that followed it.
+//
+// Headline metrics are the wobble follow-ons: reopened issues, newly
+// blocked work, further decision reversals, and the median review dwell
+// time of review stays that started in each window. The all-signals
+// count is secondary context only (it includes routine transitions and
+// scope additions). Exact-dated signals only. Temporal, not causal: the
+// numbers say what followed, never what the reversal caused. When the
+// collected timeline does not cover a full window, sufficientData is
+// false and the counts are partial.
+export const REVERSAL_WINDOW_DAYS = 7;
+
 export function reversalImpact(timeline) {
   const events = (timeline || []).filter((e) => e.at);
   const exact = events.filter((e) => e.dateConfidence === 'exact');
@@ -986,45 +1048,64 @@ export function reversalImpact(timeline) {
   if (reversals.length === 0) return [];
 
   const dayMs = 86400000;
-  const coverageStart = events.length ? new Date(events[0].at).getTime() : null;
-  const coverageEnd = events.length
-    ? new Date(events[events.length - 1].at).getTime()
-    : null;
-
-  const countIn = (fromMs, toMs, kinds) =>
-    exact.filter((e) => {
-      const t = new Date(e.at).getTime();
-      return t >= fromMs && t < toMs && (!kinds || kinds.includes(e.kind));
-    }).length;
+  const windowMs = REVERSAL_WINDOW_DAYS * dayMs;
+  const times = events.map((e) => new Date(e.at).getTime());
+  const coverageStart = times.length ? Math.min(...times) : null;
+  const coverageEnd = times.length ? Math.max(...times) : null;
+  const stays = reviewStays(events);
 
   return reversals.map((reversal) => {
     const t = new Date(reversal.at).getTime();
-    const before = {
-      reopened: countIn(t - 7 * dayMs, t, ['reopened']),
-      blocked: countIn(t - 7 * dayMs, t, ['blocked']),
-      signals: countIn(t - 7 * dayMs, t, null),
+    const others = exact.filter((e) => e !== reversal);
+    const inWindow = (fromMs, toMs) =>
+      others.filter((e) => {
+        const at = new Date(e.at).getTime();
+        return at >= fromMs && at < toMs;
+      });
+    const side = (fromMs, toMs) => {
+      const windowEvents = inWindow(fromMs, toMs);
+      const count = (kind) => windowEvents.filter((e) => e.kind === kind).length;
+      const started = stays.filter((stay) => {
+        const at = new Date(stay.enteredAt).getTime();
+        return at >= fromMs && at < toMs;
+      });
+      const completed = started.filter((stay) => !stay.open);
+      return {
+        reopened: count('reopened'),
+        newBlocked: count('blocked'),
+        furtherReversals: count('decision-reversal'),
+        reviewWaitMedianHours: median(completed.map((stay) => stay.hours)),
+        reviewsCompleted: completed.length,
+        reviewsStillOpen: started.length - completed.length,
+        // Secondary: every other exact-dated signal, routine ones included.
+        signals: windowEvents.length,
+      };
     };
-    const after = {
-      reopened: countIn(t, t + 7 * dayMs, ['reopened']),
-      blocked: countIn(t, t + 7 * dayMs, ['blocked']),
-      signals: countIn(t, t + 7 * dayMs, null),
-    };
+    const before = side(t - windowMs, t);
+    const after = side(t, t + windowMs);
     const sufficientData =
-      coverageStart !== null &&
-      coverageStart <= t - 7 * dayMs &&
-      coverageEnd >= t + 7 * dayMs;
+      coverageStart !== null && coverageStart <= t - windowMs && coverageEnd >= t + windowMs;
+    const reviewWaitRatio =
+      before.reviewWaitMedianHours && after.reviewWaitMedianHours !== null
+        ? Math.round((after.reviewWaitMedianHours / before.reviewWaitMedianHours) * 100) / 100
+        : null;
     return {
       issueKey: reversal.issueKey,
       at: reversal.at,
       date: String(reversal.at).slice(0, 10),
       detail: reversal.detail,
-      windowDays: 7,
+      windowDays: REVERSAL_WINDOW_DAYS,
       before,
       after,
+      reviewWaitRatio,
       sufficientData,
-      note: sufficientData
-        ? 'Exact-dated signals only; temporal comparison, not proof of causation.'
-        : 'Collected timeline does not cover the full 7-day windows; counts are partial. Exact-dated signals only.',
+      note:
+        (sufficientData
+          ? 'Exact-dated signals only; the reversal itself is excluded from both windows. Temporal comparison, not proof of causation.'
+          : 'Collected timeline does not cover the full 7-day windows; counts are partial. Exact-dated signals only; the reversal itself is excluded.') +
+        (before.reviewsCompleted === 0 || after.reviewsCompleted === 0
+          ? ' Review wait comparison needs a completed review stay on both sides.'
+          : ''),
     };
   });
 }
@@ -1068,6 +1149,7 @@ export function summarizeBlackBox(issues, collection = null) {
     timeline,
     earliestVisible: earliestVisible(timeline),
     reversalImpact: reversalImpact(timeline),
+    reviewStays: reviewStays(timeline),
     concentration,
     knowledgeMap: knowledgeMap(issues),
     people: [...new Set(issues.map((i) => i.assignee).filter(Boolean))].sort(),

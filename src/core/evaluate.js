@@ -11,9 +11,11 @@
 //   remoteLinks: [{ title, url, kind }],
 //   attachments: [{ filename, mimeType }],
 //   acceptanceCriteria: [{ text, checked }],  // checked: true | false | null (no state)
-//   comments: [{ author, authorAccountId, text, created }],
+//   comments: [{ author, authorAccountId, text, created, updated }],
 //   assigneeAccountId
 // }
+
+import { readVerification, VERIFICATION_CLASSES } from './verification.js';
 
 export const VERDICTS = {
   PROVEN: 'Proven',
@@ -21,11 +23,6 @@ export const VERDICTS = {
   CONTRADICTED: 'Contradicted',
   NOT_READY: 'Not ready',
 };
-
-const VERIFICATION_KEYWORDS = [
-  'verified', 'verify', 'tested', 'test passed', 'tests pass', 'approved',
-  'reviewed', 'confirmed', 'checked', '검증', '확인했', '확인 완료', '승인', '테스트 완료',
-];
 
 function isDoneCategory(statusCategory) {
   return statusCategory === 'done';
@@ -38,25 +35,6 @@ export function isDoneStatus(statusName, statusCategory) {
 
 export function isInReviewStatus(statusName) {
   return /review/i.test(statusName || '');
-}
-
-// A self-declared "verified" from the assignee is weaker than a second pair
-// of eyes. Both count as a (weak) signal; the detail text makes the
-// distinction visible instead of hiding it.
-function verificationCommentDetail(comments, assigneeAccountId) {
-  const matches = (comments || []).filter((comment) => {
-    const text = (comment.text || '').toLowerCase();
-    return VERIFICATION_KEYWORDS.some((word) => text.includes(word));
-  });
-  if (matches.length === 0) return null;
-  const byOther = matches.find(
-    (comment) => comment.authorAccountId && comment.authorAccountId !== assigneeAccountId,
-  );
-  const chosen = byOther || matches[0];
-  return {
-    author: chosen.author || 'unknown',
-    independent: Boolean(byOther),
-  };
 }
 
 export function evaluateEvidence(evidence) {
@@ -76,7 +54,24 @@ export function evaluateEvidence(evidence) {
   const uncheckedCriteria = criteria.filter((c) => c.checked === false);
   const checkedCriteria = criteria.filter((c) => c.checked === true);
   const hasEvidenceArtifact = remoteLinks.length > 0 || attachments.length > 0;
-  const verification = verificationCommentDetail(comments, e.assigneeAccountId);
+  // Verification comments are read, not keyword-matched: negations,
+  // questions, requests and rejections are told apart, and the latest
+  // decisive record wins. Only an independent (non-assignee) sign-off
+  // counts as an evidence kind; the assignee's own "verified" is shown
+  // as supporting context and never makes Proven on its own.
+  const verificationRead = readVerification(comments, e.assigneeAccountId);
+  const verification =
+    verificationRead.state === VERIFICATION_CLASSES.VERIFIED && verificationRead.independent
+      ? verificationRead.latest
+      : null;
+  const selfVerification =
+    verificationRead.state === VERIFICATION_CLASSES.VERIFIED && verificationRead.selfOnly
+      ? verificationRead.latest
+      : null;
+  const rejection =
+    verificationRead.state === VERIFICATION_CLASSES.REJECTED ? verificationRead.latest : null;
+  const negatedVerification =
+    verificationRead.state === VERIFICATION_CLASSES.UNVERIFIED ? verificationRead.latest : null;
   // Evidence kinds, for the Proven bar below. A link and an attachment
   // are the same kind — both only prove something exists, not that its
   // contents were checked — so they never corroborate each other.
@@ -194,22 +189,56 @@ export function evaluateEvidence(evidence) {
     });
   }
 
-  // --- Signal: verification comment (weak) -----------------------------------------
-  if (verification) {
+  // --- Signal: verification comment ----------------------------------------------
+  const quote = (record) => (record?.excerpt ? ` — “${record.excerpt}”` : '');
+  const supersededNote = verificationRead.superseded.length
+    ? ` (latest record; ${verificationRead.superseded.length} earlier conflicting record(s) superseded)`
+    : '';
+  if (rejection) {
+    signals.push({
+      key: 'verification',
+      label: 'Verification noted in comments',
+      state: 'fail',
+      detail: `Rejected or failed per ${rejection.author}${quote(rejection)}${supersededNote}`,
+    });
+    gaps.push({
+      key: 'verification',
+      severity: 1,
+      title: 'Resolve the rejected verification',
+      detail: `The latest verification record is a rejection or failure by ${rejection.author}${quote(rejection)}. Fix it and get a new independent verification.`,
+    });
+  } else if (verification) {
     signals.push({
       key: 'verification',
       label: 'Verification noted in comments',
       state: 'pass',
-      detail: verification.independent
-        ? `Noted by ${verification.author} (not the assignee)`
-        : `Noted by ${verification.author} (assignee self-report)`,
+      detail: `Verified by ${verification.author} (not the assignee)${quote(verification)}${supersededNote}`,
     });
-  } else {
+  } else if (selfVerification) {
     signals.push({
       key: 'verification',
       label: 'Verification noted in comments',
       state: 'warn',
-      detail: 'No comment mentions verification, testing, or approval',
+      detail: `Self-reported by the assignee ${selfVerification.author} — supporting only, not counted toward Proven${quote(selfVerification)}`,
+    });
+    gaps.push({
+      key: 'verification',
+      severity: 5,
+      title: 'Get an independent verification comment',
+      detail: 'Only the assignee has reported verification. Ask a reviewer to confirm the result in a comment, with a link to what they checked.',
+    });
+  } else {
+    let detail = 'No comment mentions verification, testing, or approval';
+    if (negatedVerification) {
+      detail = `Latest record says not verified (${negatedVerification.author})${quote(negatedVerification)}${supersededNote}`;
+    } else if (verificationRead.state === VERIFICATION_CLASSES.REQUESTED) {
+      detail = `Verification requested, not given yet (${verificationRead.latest.author})${quote(verificationRead.latest)}`;
+    }
+    signals.push({
+      key: 'verification',
+      label: 'Verification noted in comments',
+      state: 'warn',
+      detail,
     });
     gaps.push({
       key: 'verification',
@@ -220,10 +249,16 @@ export function evaluateEvidence(evidence) {
   }
 
   // --- Verdict ---------------------------------------------------------------------
-  const contradicted = (done || inReview) && (openSubtasks.length > 0 || unresolvedBlockers.length > 0);
+  // A Done (or In Review) claim whose latest verification record is a
+  // rejection or failure is contradicted by the evidence, like an open
+  // subtask or an unresolved blocker.
+  const contradicted =
+    (done || inReview) &&
+    (openSubtasks.length > 0 || unresolvedBlockers.length > 0 || Boolean(rejection));
   // Proven needs corroboration: an artifact (link/attachment — mere
   // existence) plus at least one independent kind of evidence, checked
-  // acceptance criteria or a verification comment. A single random.txt
+  // acceptance criteria or an independent verification comment (the
+  // assignee's self-report does not count). A single random.txt
   // attachment is "evidence attached", not proof, and stays Claimed only.
   const evidenceKinds = [
     hasEvidenceArtifact ? 'artifact' : null,
@@ -255,11 +290,15 @@ export function evaluateEvidence(evidence) {
     headline = `Marked ${e.statusName}, but blocker ${unresolvedBlockers[0].key} is still ${unresolvedBlockers[0].statusName}.`;
   } else if (openSubtasks.length > 0 && (done || inReview)) {
     headline = `Marked ${e.statusName}, but subtask ${openSubtasks[0].key} is still ${openSubtasks[0].statusName}.`;
+  } else if (rejection && (done || inReview)) {
+    headline = `Marked ${e.statusName}, but the latest verification record is a rejection by ${rejection.author}${rejection.excerpt ? quote(rejection) : '.'}`;
   } else if (done && !hasEvidenceArtifact) {
     headline = 'Marked Done, but no evidence is attached or linked. Done is only a claim here.';
   } else if (done && verdict === VERDICTS.CLAIMED_ONLY && hasEvidenceArtifact) {
     headline =
-      'Evidence is attached, but existence is not proof: no checked acceptance criteria and no verification comment corroborate it.';
+      selfVerification
+        ? 'Evidence is attached, but only the assignee reported verifying it: a self-report supports, it does not prove.'
+        : 'Evidence is attached, but existence is not proof: no checked acceptance criteria and no independent verification comment corroborate it.';
   } else if (uncheckedCriteria.length > 0 && (done || inReview)) {
     headline = `${uncheckedCriteria.length} acceptance criteria are still unchecked: “${uncheckedCriteria[0].text}”`;
   } else if (verdict === VERDICTS.PROVEN && !verification) {
@@ -299,5 +338,20 @@ export function evaluateEvidence(evidence) {
       evidenceKinds: evidenceKinds.length,
     },
     evidenceKinds,
+    verification: {
+      state: verificationRead.state,
+      independent: Boolean(verification),
+      selfOnly: Boolean(selfVerification),
+      latest: verificationRead.latest
+        ? {
+            author: verificationRead.latest.author,
+            class: verificationRead.latest.class,
+            created: verificationRead.latest.created,
+            updated: verificationRead.latest.updated,
+            excerpt: verificationRead.latest.excerpt,
+          }
+        : null,
+      supersededCount: verificationRead.superseded.length,
+    },
   };
 }
