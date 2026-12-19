@@ -45,14 +45,25 @@ const VERIFY_KO = /(검증|확인|승인|테스트\s*(?:완료|통과|했|함)|�
 // Explicit rejection phrases. Several contain a negator themselves, so
 // they are matched before the generic negation logic.
 const REJECT_PHRASES_EN =
-  /\b(do not|don't|dont|cannot|can't|won't|must not|should not|shouldn't)\s+(release|ship|merge|deploy|close|approve|go live)\b|\bnot\s+(approved|accepted|ready to (?:ship|release|merge))\b|\b(no-go|no go|hold the release|send(?:ing)? (?:it )?back|changes requested|request(?:ing|ed)? changes)\b/i;
+  /\bneeds?\s+(?:more\s+|some\s+)?(?:changes|rework|fixes|fixing|another pass)\b|\bchanges (?:needed|required)\b|\b(do not|don't|dont|cannot|can't|won't|must not|should not|shouldn't)\s+(release|ship|merge|deploy|close|approve|go live)\b|\bnot\s+(approved|accepted|ready to (?:ship|release|merge))\b|\b(no-go|no go|hold the release|send(?:ing)? (?:it )?back|changes requested|request(?:ing|ed)? changes)\b/i;
 const REJECT_PHRASES_KO =
   /(반려|승인\s*불가|미승인|불합격|배포\s*(?:금지|보류|하지\s*마)|릴리스\s*(?:금지|보류)|머지\s*(?:금지|보류)|재작업|되돌려|돌려보냅)/;
 
 // Failure vocabulary: a failure term that is itself negated ("no
-// failures", "nothing failed", "didn't fail") is not a failure.
+// failures", "nothing failed", "didn't fail") or repaired ("fixed the
+// failing test") is not a failure.
 const FAILURE_EN =
   /\b(fail(?:s|ed|ing|ure|ures)?|reject(?:s|ed)?|broken|breaks|regression(?:s)?|crash(?:es|ed|ing)?|does(?:n't| not) work|not working|bug(?:s)? found|still (?:broken|failing|reproduces))\b/i;
+// A defect that is present: "confirmed the bug", "found one bug", "the
+// bug is still there". Verification verbs aimed at a defect report the
+// defect, not a sign-off. A defect followed by fixed/resolved/gone is a
+// fix report and is left alone; a negated one ("no bugs") is not a defect.
+const DEFECT_EN =
+  /\b(?:bug|defect|error|problem|regression|crash)(?:s)?\b(?!\s*(?:fix|fixes|fixed|is fixed|was fixed|are fixed|has been fixed|is resolved|was resolved|resolved|is gone|no longer))|\bfound (?:a|an|one|two|three|another|some|new|\d+)\b.{0,20}?\b(?:issue|issues)\b|\bstill (?:there|happens|happening|occurs|present|reproducible)\b/i;
+const DEFECT_KO = /(?:문제|버그|오류|결함)\s*(?:가|이|는|은)?\s*(?:있|남아|여전|재현|발생|발견)/;
+// Words that, just before a failure term, mean it was repaired.
+const REPAIRED_EN = /\b(fixed|fix|fixes|fixing|resolved|repaired|addressed|patched|removed|deflaked)\b/i;
+
 const FAILURE_KO = /(실패|오류\s*(?:발생|남|재현)|깨짐|깨져|재현됨|안\s*됨|안\s*돼|안\s*되(?:네|요|고)|동작\s*안|작동\s*안|버그\s*발견)/;
 
 // English negators that flip a following verification or failure word.
@@ -62,6 +73,21 @@ const NEGATOR_EN =
 const UNVERIFIED_KO =
   /(미\s*(?:검증|확인|테스트)|(?:검증|확인|테스트|승인|리뷰|검토)\s*(?:을|를|이|가|은|는)?\s*(?:안|못|않|없|전|아직|필요|예정|대기|중)|아직\s*(?:검증|확인|테스트|승인))/;
 const UNVERIFIED_EN = /\b(untested|unverified|unreviewed|unconfirmed|not yet (?:tested|verified|reviewed|approved))\b/i;
+
+// Verification that is stale or must be redone: "verified last sprint,
+// needs recheck". Treated as not verified now.
+const STALE_EN =
+  /\b(?:needs?|requires?|to be|should be|must be)\s+(?:a\s+)?(?:re-?check\w*|re-?verif\w*|re-?test\w*|re-?review\w*|re-?validat\w*|re-?confirm\w*)\b|\b(?:stale|outdated|out of date)\b/i;
+const STALE_KO = /(재\s*(?:검증|확인|테스트)|다시\s*(?:검증|확인|테스트))\s*(?:필요|해야|요망)/;
+
+// Base/imperative verbs and future or conditional wording: "Approve once
+// CI is green", "will verify tomorrow" — a promise or a condition, not a
+// sign-off. An explicit "I approve" / "we verify" stays a sign-off.
+const VERIFY_BASE = /^(verify|verifying|approve|sign-off)$/i;
+const FIRST_PERSON_SIGNOFF = /\b(?:i|we)\s+(?:hereby\s+)?(?:approve|verify)\b(?!.*\b(?:once|when|if|after|until|as soon as|provided)\b)/i;
+const FUTURE_OR_CONDITION_EN =
+  /\b(?:will|'ll|going to|shall|to be|should be|must be|once|until|as soon as|provided|pending|if)\b/i;
+const FUTURE_KO = /(다음\s*(?:주|달|스프린트|번)|내일|나중에|추후|이후에|예정|하겠|할게|할\s*것|할\s*계획|할\s*거)/;
 
 // Requests and questions.
 const REQUEST_EN =
@@ -92,8 +118,19 @@ function negatedBefore(clause, match, window = 3) {
   return NEGATOR_EN.test(scope);
 }
 
+function failureIsLive(clause, match) {
+  if (!match || negatedBefore(clause, match)) return false;
+  const before = clause.slice(0, match.index).trim().split(/\s+/).filter(Boolean).slice(-3).join(' ');
+  return !REPAIRED_EN.test(before);
+}
+
 function classifyClause(clause) {
   if (REJECT_PHRASES_EN.test(clause) || REJECT_PHRASES_KO.test(clause)) return C.REJECTED;
+
+  if (STALE_EN.test(clause) || STALE_KO.test(clause)) return C.UNVERIFIED;
+
+  // A future or scheduled verification in Korean ("검증은 다음 주에").
+  if (VERIFY_KO.test(clause) && FUTURE_KO.test(clause)) return C.REQUESTED;
 
   if (UNVERIFIED_EN.test(clause) || UNVERIFIED_KO.test(clause)) {
     // "아직 확인 중" / "검증 필요" read as requests, not as a negation of
@@ -104,13 +141,18 @@ function classifyClause(clause) {
     return C.UNVERIFIED;
   }
 
-  const failure = clause.match(FAILURE_EN);
-  if (failure && !negatedBefore(clause, failure)) return C.REJECTED;
-  if (FAILURE_KO.test(clause)) return C.REJECTED;
+  if (failureIsLive(clause, clause.match(FAILURE_EN))) return C.REJECTED;
+  if (failureIsLive(clause, clause.match(DEFECT_EN))) return C.REJECTED;
+  if (FAILURE_KO.test(clause) || DEFECT_KO.test(clause)) return C.REJECTED;
 
   const verify = clause.match(VERIFY_EN);
   if (verify) {
-    return negatedBefore(clause, verify) ? C.UNVERIFIED : C.VERIFIED;
+    if (negatedBefore(clause, verify)) return C.UNVERIFIED;
+    const before = clause.slice(0, verify.index);
+    if (VERIFY_BASE.test(verify[1]) && !FIRST_PERSON_SIGNOFF.test(clause)) return C.REQUESTED;
+    if (FUTURE_OR_CONDITION_EN.test(before)) return C.REQUESTED;
+    if (VERIFY_BASE.test(verify[1]) && FUTURE_OR_CONDITION_EN.test(clause)) return C.REQUESTED;
+    return C.VERIFIED;
   }
   if (VERIFY_KO.test(clause)) return C.VERIFIED;
   return C.NONE;

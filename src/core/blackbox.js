@@ -25,8 +25,6 @@
 
 const DONE_LIKE = /done|complete|resolved|closed|완료/i;
 const REOPEN_LIKE = /reopen|to do|backlog|in progress|다시|재오픈/i;
-const REVERSAL_PATTERN =
-  /supersede|revert|instead of|changed our mind|change of direction|rolling back|rolled back|backing out|번복|철회|대신/i;
 const DECISION_PATTERN = /^\s*(?:decision|결정)\s*[:：]\s*(.+)$/im;
 
 // Plain decision language, for teams that never adopted the `Decision:`
@@ -76,8 +74,47 @@ const INHERENT_REVERSAL =
 const DECISION_CONTEXT =
   /\b(?:decision|decided|agreed|approach|plan|direction|design|architecture|strategy|migration|policy|vendor|platform|stack|framework|library|database|gateway|service|api|model|workflow|process|rollout|adoption)\b|결정|방향|방식|계획|설계|게이트웨이|서비스|플랫폼|데이터베이스|아키텍처|마이그레이션|벤더|라이브러리|프레임워크/i;
 
+// Third-round review, 2026-12-20: decision-object words like api,
+// service, model and workflow let operational work through — "Reverted
+// the API change that broke login", "Rolled back the deploy of the
+// payment service", "Reverted the workflow config to fix CI",
+// "Abandoned the flaky test for the gateway", "Dropping the old model
+// files from the repo". Deploys, rollbacks of a build, tests, CI/config
+// and file clean-up are operations, not a team reversing a decision.
+// Only inherently decisional language (supersedes, changed our mind,
+// decided not to, …) overrides this.
+const OPERATIONAL_CONTEXT =
+  /\b(?:deploy\w*|redeploy\w*|release build|build|builds|ci|pipeline|flaky|tests?|test suite|config|configs|configuration|files?|repo|repository|branch|logs?|cache|version bump|bump(?:ed)?|dependency|dependencies|package|hotfix|outage fix|incident fix)\b|\b(?:change|changes|commit|fix|patch|update)\s+that\s+(?:broke|breaks|caused|introduced)\b|\bto fix\b|\bbroke\b|배포|빌드|테스트|설정\s*파일|파일\s*(?:정리|삭제)|롤백/i;
+
+// "instead of" inside a first decision ("We decided to use Postgres
+// instead of MySQL") names the alternative that lost, not a reversal.
+// It reads as a reversal only with stronger language or a reference back
+// to an earlier direction ("instead of the old one", "go back to").
+const STRONG_REVERSAL =
+  /supersed\w*|revert\w*|changed our mind|change of direction|rolling back|rolled back|backing out|\breversed?\b|\bno longer\b|번복|철회/i;
+const INSTEAD_OF = /\binstead of\b|대신/i;
+const BACK_REFERENCE =
+  /\b(?:the old|old one|the previous|the earlier|the original|the prior|our earlier|back to|switch(?:ing|ed)? back|go(?:ing)? back|return(?:ing|ed)? to|again|previous decision|earlier decision|last decision|staying on)\b|이전|기존|원래|다시/i;
+
+export function reversalLanguageIn(text) {
+  const value = text || '';
+  if (STRONG_REVERSAL.test(value)) return true;
+  return INSTEAD_OF.test(value) && BACK_REFERENCE.test(value);
+}
+
+function isOperational(line) {
+  return OPERATIONAL_CONTEXT.test(line) && !INHERENT_REVERSAL.test(line);
+}
+
 function isConfirmedReversal(line, issueHasDecisionRecord) {
   if (NOT_A_REVERSAL.test(line)) return false;
+  if (isOperational(line)) return false;
+  // "instead of" without stronger language or a back reference is a
+  // first decision's alternative, not a reversal.
+  if (!reversalLanguageIn(line) && !INHERENT_REVERSAL.test(line) && INSTEAD_OF.test(line)) {
+    const otherCue = /\b(?:supersed\w*|revert\w*|rolling back|rolled back|backing out of|abandon\w*|dropping|no longer)\b/i;
+    if (!otherCue.test(line)) return false;
+  }
   return (
     INHERENT_REVERSAL.test(line) ||
     DECISION_CONTEXT.test(line) ||
@@ -193,7 +230,9 @@ export function extractDecisions(issue) {
       // elsewhere in the comment ("Reverted the typo fix" under a
       // Decision:) must not flip this record into a reversal.
       const reversal =
-        REVERSAL_PATTERN.test(explicit[1]) && !NOT_A_REVERSAL.test(explicit[1]);
+        reversalLanguageIn(explicit[1]) &&
+        !NOT_A_REVERSAL.test(explicit[1]) &&
+        !isOperational(explicit[1]);
       push(source, explicit[1], {
         reversal,
         reversalConfirmed: reversal,
@@ -237,7 +276,7 @@ export function extractDecisions(issue) {
         const m = line.match(pattern);
         if (m && hasDirection(m[1], line)) {
           const reversal =
-            REVERSAL_PATTERN.test(line) && !NOT_A_REVERSAL.test(line);
+            reversalLanguageIn(line) && !NOT_A_REVERSAL.test(line) && !isOperational(line);
           push(source, line, {
             reversal,
             reversalConfirmed: reversal,

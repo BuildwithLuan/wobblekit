@@ -1,6 +1,6 @@
 # Privacy Policy — WobbleKit
 
-_Last updated: 15 December 2026_
+_Last updated: 20 December 2026_
 
 WobbleKit is an Atlassian Forge app for Jira. It replays why a
 project wobbled and checks whether "Done" claims are backed by evidence.
@@ -13,15 +13,32 @@ The app requests two Jira scopes only:
   attachments metadata, comments, and issue changelogs in projects the
   signed-in user can already access.
 - `write:jira-work` — used only when a user explicitly clicks the button
-  that creates missing-evidence subtasks.
+  that creates missing-evidence subtasks (always as that user).
 
-All Jira API calls run **as the signed-in user** (`api.asUser()`), so the
-app can never see anything the user themselves cannot see.
+The issue panel, the project page, the Rovo agent actions, and the MCP
+tools call Jira **as the signed-in user** (`api.asUser()`), so on those
+surfaces the app never sees anything the user themselves cannot see.
+
+One exception: the optional **ProveDone workflow gate**
+(`jira:workflowValidator`). A workflow transition has no guaranteed
+interactive user context, so the gate reads **as the app**
+(`api.asApp()`), with the app's `read:jira-work` permission, which can
+cover issues the transitioning user cannot see in full. The gate only
+reads: it fetches the destination status and the evidence bundle of the
+one issue being transitioned (subtasks, blocking links, remote links,
+attachment metadata, the description's acceptance criteria, and recent
+comments), evaluates it in memory, and returns at most the verdict
+headline and up to two gap titles for that issue to the user moving it.
+It writes nothing. It also writes one log line per transition (issue
+key, destination status name, verdict, allowed or not) to the app's
+Forge logs, which only the app's developers can see. The gate is inactive
+until a project admin attaches it to a Done transition.
 
 ## What data the app stores
 
 None. The app uses no Forge storage, no database, and no external
-servers. Issue data is read, evaluated in memory by deterministic rules,
+servers (apart from the gate's one-line Forge log entry described
+above). Issue data is read, evaluated in memory by deterministic rules,
 and shown back to the user in the same request. Nothing is retained
 after the request completes.
 

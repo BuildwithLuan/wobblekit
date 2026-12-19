@@ -89,7 +89,12 @@ to", …) flags the quiet return of a rejected direction — but only with
 decision context: an inherently decisional verb, a named decision object
 (approach, migration, gateway, …), or an existing decision record on the
 same issue. Ordinary work language ("reverted the typo fix", "abandoned
-cart email") never becomes a reversal signal or a guard warning. If a project has
+cart email") and operations — deploys, rollbacks of a build, tests, CI
+config, file clean-up ("Rolled back the deploy of the payment service")
+— never become a reversal signal or a guard warning. "Instead of" in a
+first decision ("use Postgres instead of MySQL") names the losing
+alternative; it counts as a reversal only with stronger language or a
+reference back to an earlier direction ("instead of the old one"). If a project has
 no decision records at all, the project page says so and shows how to
 start: WobbleKit provides the frame, the recording habit is the team's. A timeline without decision
 context is just a list; this sensor attaches the *why* to the causal chain.
@@ -158,11 +163,14 @@ feature of a healthy team; this makes it safe to take.
 Observation can become prevention. The app ships a function-based
 `jira:workflowValidator` — **WobbleKit ProveDone gate** — with no
 configuration UI, so it needs no `manage:jira-configuration` scope and runs
-on the existing `read:jira-work` / `write:jira-work` scopes. When an admin
+on the existing `read:jira-work` / `write:jira-work` scopes. Because a
+transition has no guaranteed interactive user, the gate reads the issue
+**as the app** (`asApp`) — read-only, one issue, nothing written. When an admin
 adds it to a Done transition in a company-managed project, the transition
 evaluates the issue *as if it already had the destination status* with the
-same deterministic rules as the panel: **Contradicted** (open subtasks or
-unresolved blockers) and **Not ready** verdicts block the transition with
+same deterministic rules as the panel: **Contradicted** (open subtasks,
+unresolved blockers, or a latest verification record that rejects) and
+**Not ready** verdicts block the transition with
 the headline reason; **Proven** and **Claimed only** pass. Thin evidence is
 recorded and visible, not blocked — the gate stops only claims the evidence
 actively contradicts. If the evidence cannot be read, the gate fails open
@@ -199,8 +207,13 @@ opt in, demonstrated in the video.
   Decision extraction is pattern-based; missing a decision is better than
   inventing one.
 - **Minimal scopes.** `read:jira-work` and `write:jira-work` only. The app
-  runs on Atlassian infrastructure (Runs on Atlassian eligible) and reads
-  only what the invoking user can already see.
+  runs on Atlassian infrastructure (Runs on Atlassian eligible). The panel,
+  project page, agent actions and MCP tools call Jira as the invoking user
+  (`asUser`) and read only what that user can already see. The optional
+  workflow gate is the exception: a transition has no guaranteed user
+  context, so it reads the one issue being transitioned as the app
+  (`asApp`), read-only, and returns only the verdict headline (see
+  PRIVACY.md).
 
 ## Install (judges)
 
@@ -279,7 +292,8 @@ leave simulator will pick all of it up.
 
 The manifest declares one `rovo:mcp` module (`provedone-mcp`, displayed as
 "WobbleKit MCP") exposing all three actions as read-only tools
-(`actionVerb: GET`), running with the invoking user's own Jira permissions.
+(`actionVerb: GET`), running with the invoking user's own Jira permissions
+(`asUser`; only the optional workflow gate reads as the app).
 
 1. **Rovo Studio custom agent**: create or edit a custom agent, add the
    WobbleKit tools ("Get evidence bundle", "Get project wobble replay"),
@@ -296,14 +310,22 @@ The manifest declares one `rovo:mcp` module (`provedone-mcp`, displayed as
 ## Tests
 
 `npm test` runs the node:test suites for the rule engines (no Jira
-needed). Latest run, 2026-12-19, Node 22: **96 tests, 96 pass, 0 fail**.
+needed). Latest run, 2026-12-20, Node 22: **104 tests, 104 pass, 0 fail**.
 They include the second-round review counterexamples: negations ("Not
 tested. Do not release."), questions ("Can you verify?"), "Not approved",
 Korean 안 됨 / 미검증 / 반려, conflicting records (latest wins),
 assignee self-verification (never Proven alone), edited comments
 (estimated, excluded from the earliest-visible date), reversal window
 boundaries (reversal excluded; `[t-7d, t)` before, `[t, t+7d)` after),
-review dwell time, and the sample incident.
+review dwell time, and the sample incident. Third-round additions:
+verification verbs aimed at a live defect ("Confirmed the bug", "QA
+passed, but found one bug", "reviewed the PR, needs changes") are
+rejections; conditional, scheduled or stale ones ("Approve once CI is
+green", 검증은 다음 주에, "verified last sprint, needs recheck") are not
+sign-offs; and deploys, rollbacks, tests, CI config and file clean-up
+("Rolled back the deploy of the payment service") or the alternative in
+a first decision ("use Postgres instead of MySQL") are not decision
+reversals.
 
 ## Development
 
@@ -314,7 +336,7 @@ npm install -g @forge/cli
 forge login            # Atlassian email + API token (Forge scopes)
 forge site provision   # free 90-day demo site with Rovo Enterprise
 npm install
-npm test               # node:test unit tests for the rule engines (96)
+npm test               # node:test unit tests for the rule engines (104)
 forge lint
 forge deploy -e development
 forge install --demo-site --product jira -e development
