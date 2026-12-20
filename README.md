@@ -150,7 +150,8 @@ simulation for Mina.
 
 ## Leave simulator
 
-On top of sensor 3: pick a person and leave dates, and WobbleKit
+In a Jira project, select a person and adjust the dates if needed. The default
+window starts today and includes seven calendar days. WobbleKit
 shows their sole-knowledge areas, the open issues that would wait, the work
 blocked behind them, issues due inside the leave window, a handover list,
 and a risk rating that grows with the length of the absence — one day and
@@ -190,7 +191,7 @@ admin must add the validator to a Done transition in the workflow editor
 (company-managed projects only; the module is a Forge Preview feature), so
 it is not reproducible from the install link alone. Everything else in this
 README works immediately after install; the gate is depth for teams that
-opt in, demonstrated in the video.
+opt in. The demo focuses on the project page and issue panel.
 
 ## Design choices worth knowing
 
@@ -226,7 +227,7 @@ opt in, demonstrated in the video.
 
 ## Install (judges)
 
-1. Open the [WobbleKit installation link](https://developer.atlassian.com/console/install/f158565e-7c58-4ddc-87a1-ee25bc1d9647?signature=AYABeLw1TjQ0NThlNjVlLTdjNTgtNGRkYy04N2ExLWVlMjViYzFkOTY0Nw==&product=jira) and install
+1. Use the installation link supplied by the team with the submission to install
    **WobbleKit** into a Jira Cloud site where Rovo is enabled.
    You must be a site admin to install.
 2. Open any software project and choose **WobbleKit** from the
@@ -341,7 +342,7 @@ the author did not write (method, limits and every number in
 ## Tests
 
 `npm test` runs the node:test suites for the rule engines (no Jira
-needed). Latest run, 2026-12-20, Node 22: **118 tests, 118 pass, 0 fail**.
+needed). The suite also checks date defaults and leave form validation.
 They include the second-round review counterexamples: negations ("Not
 tested. Do not release."), questions ("Can you verify?"), "Not approved",
 Korean 안 됨 / 미검증 / 반려, conflicting records (latest wins),
@@ -373,7 +374,7 @@ npm install -g @forge/cli
 forge login            # Atlassian email + API token (Forge scopes)
 forge site provision   # free 90-day demo site with Rovo Enterprise
 npm install
-npm test               # node:test unit tests for the rule engines (118)
+npm test               # node:test unit tests for the rule engines and leave form
 forge lint
 forge deploy -e development
 forge install --demo-site --product jira -e development

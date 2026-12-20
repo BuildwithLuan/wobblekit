@@ -14,6 +14,7 @@ import ForgeReconciler, {
   useProductContext,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { leaveDates, canSimulate } from './leaveDates.js';
 import { simulateLeave } from '../core/blackbox.js';
 
 const SIGNAL_LABEL = {
@@ -104,8 +105,9 @@ const App = () => {
             setData(result);
             const preset = result?.sample ? result.leave : null;
             setPerson(preset?.person ?? null);
-            setFrom(preset?.from ?? null);
-            setTo(preset?.to ?? null);
+            const dates = leaveDates(preset);
+            setFrom(dates.from);
+            setTo(dates.to);
             setSimulation(preset?.simulation ?? null);
           }
         })
@@ -422,6 +424,7 @@ const App = () => {
           What stops if someone takes a long break? Pick a person and dates — the point is
           letting people rest without the project stopping.
         </Text>
+        {!person && <Text>Select a person to enable the simulation.</Text>}
         <Inline space="space.100" alignBlock="end">
           <Select
             label="Person"
@@ -431,7 +434,7 @@ const App = () => {
           />
           <DatePicker label="Leave starts" value={from || ''} onChange={(value) => { setSimulation(null); setFrom(value); }} />
           <DatePicker label="Leave ends" value={to || ''} onChange={(value) => { setSimulation(null); setTo(value); }} />
-          <Button appearance="primary" onClick={runSimulation} isDisabled={!person || !from || !to || to < from}>
+          <Button appearance="primary" onClick={runSimulation} isDisabled={!canSimulate(person, from, to)}>
             Simulate leave
           </Button>
         </Inline>
