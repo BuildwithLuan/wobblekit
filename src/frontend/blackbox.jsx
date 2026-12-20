@@ -62,6 +62,20 @@ const App = () => {
   const projectKey = context?.extension?.project?.key;
   // null = start screen; 'project' = analyse this project; 'sample' =
   // replay the fictional sample incident with the same analysis code.
+  const [demo, setDemo] = useState('');
+  const [creating, setCreating] = useState(false);
+  async function createDemo() {
+    if (creating || !projectKey) return;
+    setCreating(true);
+    try {
+      const result = await invoke('createDemo', {confirm:projectKey});
+      setDemo(result.message);
+    } catch {
+      setDemo('Check issues labelled wobblekit-demo-v1 before retrying. Jira may have saved some examples.');
+    } finally {
+      setCreating(false);
+    }
+  }
   const [mode, setMode] = useState(null);
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -71,7 +85,7 @@ const App = () => {
   const [simulation, setSimulation] = useState(null);
 
   useEffect(() => {
-    if (!mode) return;
+    if (!mode) { setPerson(null); setFrom(null); setTo(null); return; }
     if (mode === 'project' && !projectKey) return;
     let cancelled = false;
     setData(null);
@@ -128,6 +142,17 @@ const App = () => {
           The sample is a fictional 21-day project, clearly labelled, analysed by the same
           functions as a real replay. Use it on a site with no project history yet.
         </Text>
+        {projectKey && !demo && <Button onClick={() => setDemo('confirm')}>Create demo issues</Button>}
+        {demo === 'confirm' && (
+          <SectionMessage title="Use a sandbox project" appearance="warning">
+            <Text>Create up to three real issues in {projectKey} as you. Jira may notify teammates. Find them with labels = wobblekit-demo-v1. No automatic cleanup.</Text>
+            <Inline space="space.100">
+              <Button isDisabled={creating} onClick={createDemo}>{creating ? 'Creating…' : 'Confirm creation'}</Button>
+              <Button isDisabled={creating} onClick={() => setDemo('')}>Cancel</Button>
+            </Inline>
+          </SectionMessage>
+        )}
+        {demo && demo !== 'confirm' && <Text>{demo}</Text>}
       </Stack>
     );
   }
@@ -206,6 +231,15 @@ const App = () => {
               {summary.earliestVisible.date} — {summary.earliestVisible.detail}.{' '}
               {summary.earliestVisible.basis}
             </Text>
+            <Inline space="space.100">
+              {summary.earliestVisible.cluster.signals.slice(0, 6).map((signal, index) => (
+                <Stack key={String(index)} space="space.050">
+                  <Text><Strong>{signal.date}</Strong></Text>
+                  <Lozenge appearance="moved">{SIGNAL_LABEL[signal.kind]}</Lozenge>
+                  <Text>{signal.issueKey}</Text>
+                </Stack>
+              ))}
+            </Inline>
             <Text>
               A wobble is a cluster: more reversals, reopens and blocks inside 7 days than
               this project's typical week. The threshold is a rule of thumb, not a
@@ -388,15 +422,16 @@ const App = () => {
           <Select
             label="Person"
             options={peopleOptions}
-            onChange={(option) => setPerson(option?.value || null)}
+            onChange={(option) => { setSimulation(null); setPerson(option?.value || null); }}
           />
-          <DatePicker label="Leave starts" onChange={(value) => setFrom(value)} />
-          <DatePicker label="Leave ends" onChange={(value) => setTo(value)} />
-          <Button appearance="primary" onClick={runSimulation} isDisabled={!person}>
+          <DatePicker label="Leave starts" onChange={(value) => { setSimulation(null); setFrom(value); }} />
+          <DatePicker label="Leave ends" onChange={(value) => { setSimulation(null); setTo(value); }} />
+          <Button appearance="primary" onClick={runSimulation} isDisabled={!person || !from || !to || to < from}>
             Simulate leave
           </Button>
         </Inline>
 
+        {from && to && to < from && <Text>Choose an end date on or after the start date.</Text>}
         {simulation && (
           <Stack space="space.100">
             <Inline space="space.100" alignBlock="center">

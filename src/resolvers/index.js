@@ -1,3 +1,4 @@
+import { demoLabel, demoPlan } from '../core/demo.js';
 import ResolverModule from '@forge/resolver';
 
 // @forge/resolver ships CommonJS; under the Forge bundler the default
@@ -162,6 +163,40 @@ resolver.define('createEvidenceTasks', async (req) => {
 
 // WobbleKit page: signal timeline, knowledge concentration, and the
 // normalized issues the leave simulator runs on client-side.
+resolver.define('createDemo', async ({context, payload}) => {
+  const key = context?.extension?.project?.key;
+  if (!key || !/^[A-Z][A-Z0-9_]*$/i.test(key) || payload?.confirm !== key) {
+    return { message: 'Confirm the current project first.' };
+  }
+  const user = api.asUser();
+  const headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
+  const jql = 'project = "' + key + '" AND labels = "' + demoLabel + '"';
+  const [project, search] = await Promise.all([
+    user.requestJira(route`/rest/api/3/project/${key}?expand=issueTypes`),
+    user.requestJira(route`/rest/api/3/search/jql?jql=${jql}&fields=summary&maxResults=50`),
+  ]);
+  if (!project.ok || !search.ok) return { message: 'Cannot check project or existing demos. No changes made.' };
+  const types = (await project.json()).issueTypes || [];
+  const type = types.find(t => !t.subtask && /^(task|story|작업|스토리)$/i.test(t.name));
+  const found = await search.json();
+  if (!type || !Array.isArray(found.issues) || found.nextPageToken || found.isLast === false) {
+    return { message: 'Use a software sandbox with Task or Story enabled. No changes made.' };
+  }
+  const pending = demoPlan(key, type.id, found.issues);
+  const keys = found.issues.map(i => i.key);
+  if (!pending.length) return { message: 'Already available: ' + keys.join(', ') };
+  const response = await user.requestJira(route`/rest/api/3/issue/bulk`, {
+    method: 'POST', headers,
+    body: JSON.stringify({issueUpdates: pending.map(fields => ({fields}))}),
+  });
+  const result = await response.json();
+  const created = (result.issues || []).map(i => i.key);
+  const complete = response.ok && created.length === pending.length;
+  return {message: (complete ? 'Demo ready. Open the routing issue to check Decision Guard. ' :
+    'Some examples may be missing. Check required fields and permissions before retrying. ') +
+    [...keys,...created].join(', ') + ' Allow time for Jira search indexing.'};
+});
+
 resolver.define('getBlackBox', async (req) => {
   // "Replay a sample incident": fictional data, analysed by the same
   // functions as a real project, always flagged sample: true.

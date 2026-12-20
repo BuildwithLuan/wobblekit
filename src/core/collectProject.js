@@ -1,6 +1,7 @@
 // Collects recent issues of one Jira project, normalized for WobbleKit
 // core functions. Uses only the existing read:jira-work scope.
 
+import { identifyPeople } from './identity.js';
 import api, { route } from '@forge/api';
 import { adfToPlainText } from './collect.js';
 import { collectPages } from './pagination.js';
@@ -26,6 +27,7 @@ function normalizeIssue(issue) {
   const fields = issue.fields || {};
   const comments = (fields.comment?.comments || []).slice(-10).map((c) => ({
     author: c.author?.displayName || 'unknown',
+    authorAccountId: c.author?.accountId || null,
     authorAccountType: c.author?.accountType || null,
     ...commentDateInfo(c),
     text: adfToPlainText(c.body).slice(0, MAX_COMMENT_CHARS),
@@ -131,11 +133,12 @@ export async function collectProjectIssuesWithMeta(projectKey, options = {}) {
     };
   };
 
-  return collectPages(fetchPage, {
+  const result = await collectPages(fetchPage, {
     limit: options.limit ?? MAX_ISSUES,
     pageSize: PAGE_SIZE,
     timeBudgetMs: options.timeBudgetMs ?? TIME_BUDGET_MS,
   });
+  return { ...result, issues: identifyPeople(result.issues) };
 }
 
 export async function collectProjectIssues(projectKey, options = {}) {

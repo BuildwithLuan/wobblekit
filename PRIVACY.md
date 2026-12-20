@@ -13,7 +13,7 @@ The app requests two Jira scopes only:
   attachments metadata, comments, and issue changelogs in projects the
   signed-in user can already access.
 - `write:jira-work` — used only when a user explicitly clicks the button
-  that creates missing-evidence subtasks (always as that user).
+  to create missing-evidence subtasks or confirms creation of up to three labelled demo issues (always as that user).
 
 The issue panel, the project page, the Rovo agent actions, and the MCP
 tools call Jira **as the signed-in user** (`api.asUser()`), so on those

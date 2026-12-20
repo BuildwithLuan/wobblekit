@@ -5,7 +5,7 @@
 WobbleKit is a flight recorder for Jira projects. Like an aircraft
 black box, it records the signals a project emits — scope additions, status
 transitions, reopened issues, blocked work, decision reversals, and Done
-claims with no evidence behind them — and replays them as one causal story:
+claims with no evidence behind them — and replays them as a dated sequence:
 *"On October 8, a direction the team had rejected quietly came back. In the
 week after, an issue reopened, work got blocked, and the median review wait
 went from 24 to 60 hours."* (That sentence is what the built-in sample
@@ -22,6 +22,14 @@ people rest without the project stopping.
 Built for Codegeist 2026 ("Build with context. Ship with confidence."),
 Apps for Software Teams category, with the Best Agents (Rovo) and Best app
 with Atlassian MCP bonuses.
+
+For engineering leads preparing a retrospective or a handover.
+[Try the sample](#judge-test-instructions-5-minutes) · [Review the evaluation](eval/README.md)
+
+In live collections we group by account ID when available. Matching display names
+get numbered labels within a replay. Missing IDs fall back to names.
+Open workload contributes at most three base points. Dependencies, sole coverage,
+duration and deadlines can raise the rating. These are planning heuristics.
 
 ## Replay → Explain → Prevent
 
@@ -98,7 +106,7 @@ alternative; it counts as a reversal only with stronger language or a
 reference back to an earlier direction ("instead of the old one"). If a project has
 no decision records at all, the project page says so and shows how to
 start: WobbleKit provides the frame, the recording habit is the team's. A timeline without decision
-context is just a list; this sensor attaches the *why* to the causal chain.
+context is just a list; this sensor attaches the *why* to the sequence of events.
 **Decision Guard** turns the same records forward: when a new issue's text
 resembles a rejected or reversed direction, the issue panel warns before
 the team walks back into it — "check the decision record", with the matched
@@ -155,7 +163,7 @@ feature of a healthy team; this makes it safe to take.
 |---|---|---|
 | Project page | `jira:projectPage` | Signal timeline, knowledge concentration, leave simulator |
 | Issue panel | `jira:issuePanel` | ProveDone verdict, evidence checklist, gap subtasks |
-| Rovo agent | `rovo:agent` + 3 GET `action`s | "Why did this project wobble?" causal replay; "Is this issue actually done?" claim-by-claim verdict table with citations |
+| Rovo agent | `rovo:agent` + 3 GET `action`s | "Why did this project wobble?" dated replay; "Is this issue actually done?" claim-by-claim verdict table with citations |
 | MCP tools | `rovo:mcp` | `get-evidence-bundle`, `get-project-blackbox`, and `verify-citations` for Rovo Studio custom agents and third-party MCP clients |
 | Workflow gate | `jira:workflowValidator` (Preview) | Optional ProveDone gate an admin attaches to a Done transition; blocks Contradicted / Not ready verdicts |
 
@@ -238,13 +246,18 @@ opt in, demonstrated in the video.
 
 0. **No history yet?** Open the WobbleKit page and choose **Replay a
    sample incident** — a labelled, fictional project analysed by the real
-   code. Everything below also works on it.
+   code. The sample stays in memory. Rovo and issue panels require live issues.
+   In a software sandbox, choose **Create demo issues** and confirm the project.
+   This writes up to three real tasks or stories as you. Open the routing issue
+   to inspect Decision Guard once Jira has indexed the examples. Search for
+   `labels = wobblekit-demo-v1` to review them. Existing labelled titles are
+   skipped when visible in search. Avoid concurrent runs. No status history is fabricated.
 1. **Replay.** Open the WobbleKit page in a project with some
    history. Read the header line (reopened count, decision reversals,
    sole-knowledge areas), then scan the signal timeline for a cluster.
 2. **Ask the agent.** In Chat with the WobbleKit agent, ask
    *"Why did the \<PROJECT-KEY\> project wobble? Replay what happened."*
-   Expect: the earliest visible date first, a dated causal chain with issue
+   Expect: the earliest visible date first, a dated sequence with issue
    keys, and one "what would have helped" intervention.
 3. **Simulate leave.** On the project page, pick the person holding a
    sole-knowledge area, enter a three-week leave, and run **Simulate leave**.
@@ -328,7 +341,7 @@ the author did not write (method, limits and every number in
 ## Tests
 
 `npm test` runs the node:test suites for the rule engines (no Jira
-needed). Latest run, 2026-12-20, Node 22: **114 tests, 114 pass, 0 fail**.
+needed). Latest run, 2026-12-20, Node 22: **118 tests, 118 pass, 0 fail**.
 They include the second-round review counterexamples: negations ("Not
 tested. Do not release."), questions ("Can you verify?"), "Not approved",
 Korean 안 됨 / 미검증 / 반려, conflicting records (latest wins),
@@ -360,7 +373,7 @@ npm install -g @forge/cli
 forge login            # Atlassian email + API token (Forge scopes)
 forge site provision   # free 90-day demo site with Rovo Enterprise
 npm install
-npm test               # node:test unit tests for the rule engines (114)
+npm test               # node:test unit tests for the rule engines (118)
 forge lint
 forge deploy -e development
 forge install --demo-site --product jira -e development

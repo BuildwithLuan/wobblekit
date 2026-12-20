@@ -32,6 +32,9 @@ const DECISION_PATTERN = /^\s*(?:decision|결정)\s*[:：]\s*(.+)$/im;
 // verb; the capture must still name something concrete (see
 // hasDirection) before the line counts as a decision record.
 const DECISION_LANGUAGE = [
+  /^\s*(?:team consensus|agreed approach)\s*:\s*(.+)$/i,
+  /^\s*going forward[,]?\s+we will (?:use|adopt|require)\s+(.+)$/i,
+  /^\s*([^\s]+(?:으로|로)\s*가기로)\s*했(?:습니다|다)/,
   /\b(?:we|team|i)\s+(?:have\s+)?decided\s+(?:to|on|that)\s+(.+)$/i,
   /\bdecided\s+(?:to|on)\s+(.+)$/i,
   /\b(?:we|team)\s+(?:have\s+)?agreed\s+(?:to|on|that)\s+(.+)$/i,
@@ -148,6 +151,8 @@ function directionKeywords(text) {
 }
 
 function hasDirection(captured, wholeLine) {
+  if (/\b(?:grab lunch|meeting time|coffee break)\b/i.test(captured)) return false;
+  if (/^(?:redis|postgres(?:ql)?|mysql|kafka|mongodb)(?:으로|로)\s*가기로$/i.test(captured)) return true;
   const words = directionKeywords(captured);
   if (words.length >= 2) return true;
   // "revert that approach": the direction noun itself is the reference,
@@ -832,7 +837,7 @@ export function simulateLeave(issues, person, from, to) {
       .map((i) => ({
         key: i.key,
         summary: i.summary,
-        reason: `Only ${person} knows the ${areaOf(i)} area`,
+        reason: `No backup observed for ${areaOf(i)}`,
       })),
     ...blockedBehind.map((i) => ({
       key: i.key,
@@ -861,11 +866,20 @@ export function simulateLeave(issues, person, from, to) {
     inWindow(i.duedate),
   );
 
-  const baseScore = soleAreas.length * 2 + blockedBehind.length + myOpen.length;
+  const baseScore = soleAreas.length * 2 + blockedBehind.length + Math.min(3, myOpen.length);
   const durationFactor = days
     ? Math.min(myOpen.length, Math.floor((days - 1) / 7) + (days > 1 ? 1 : 0))
     : 0;
   const dueFactor = dueDuringLeave.length;
+  const queued = new Set(handover.map(item => item.key));
+  for (const i of myOpen) {
+    if (!queued.has(i.key)) handover.push({
+      key: i.key, summary: i.summary,
+      reason: inWindow(i.duedate) ? 'Due during leave' : 'Confirm coverage',
+    });
+  }
+  const dueKeys = new Set(dueDuringLeave.map(i => i.key));
+  handover.sort((a,b) => Number(dueKeys.has(b.key)) - Number(dueKeys.has(a.key)));
   const riskScore = baseScore + durationFactor + dueFactor;
   const risk = riskScore >= 8 ? 'high' : riskScore >= 4 ? 'medium' : 'low';
 
