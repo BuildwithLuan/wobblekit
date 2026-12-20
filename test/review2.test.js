@@ -79,9 +79,11 @@ test('a reversal in an edited comment is estimated and not the earliest visible 
     }),
   ]);
   const visible = earliestVisible(timeline);
-  // The edited reversal (Nov 5) is not trusted; the exact reopen (Nov 12) is.
-  assert.equal(visible.date, '2026-11-12');
-  assert.equal(visible.kind, 'reopened');
+  // The edited reversal (Nov 5) is not trusted; the exact reopen (Nov 12)
+  // is the first signal, and alone it is isolated, not a wobble.
+  assert.equal(visible.date, null);
+  assert.equal(visible.firstSignal.date, '2026-11-12');
+  assert.equal(visible.firstSignal.kind, 'reopened');
   assert.equal(visible.excludedEstimatedKeySignals, 1);
   // And it is left out of before/after comparisons, which use exact reversals.
   assert.deepEqual(reversalImpact(timeline), []);

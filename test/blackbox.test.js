@@ -693,9 +693,12 @@ test('earliestVisible uses exact key signals only, counts excluded estimates', (
   ]);
   const earliest = earliestVisible(timeline);
   // Estimated blocked (2026-11-03) is earlier but excluded; the exact
-  // reopen on 2026-11-10 is the first visible wobble.
-  assert.equal(earliest.date, '2026-11-10');
-  assert.equal(earliest.kind, 'reopened');
+  // reopen on 2026-11-10 is the first signal. One isolated reopen is
+  // not a wobble.
+  assert.equal(earliest.date, null);
+  assert.equal(earliest.isolated, true);
+  assert.equal(earliest.firstSignal.date, '2026-11-10');
+  assert.equal(earliest.firstSignal.kind, 'reopened');
   assert.equal(earliest.excludedEstimatedKeySignals, 1);
 });
 
@@ -713,13 +716,14 @@ test('earliestVisible excludes the initial creation burst as project seeding', (
   assert.equal(earliest.excludedInitialScopeSurgeDays, 2);
   assert.match(earliest.basis, /No exact-dated core signal/);
   assert.match(earliest.basis, /project-seeding bursts/);
+  assert.deepEqual(earliest.scopeSurgeDays, []);
 
   const quiet = earliestVisible(buildTimeline([issue({ key: 'BB-1' })]));
   assert.equal(quiet.date, null);
   assert.equal(quiet.excludedInitialScopeSurgeDays, 0);
 });
 
-test('earliestVisible accepts a scope surge only after the initial 30 days', () => {
+test('a scope surge is context, never the wobble onset', () => {
   const atBoundary = buildTimeline([
     issue({ key: 'BB-1', created: '2026-10-01T09:00:00.000Z' }),
     issue({ key: 'BB-2', created: '2026-10-31T09:00:00.000Z' }),
@@ -735,12 +739,12 @@ test('earliestVisible accepts a scope surge only after the initial 30 days', () 
     issue({ key: 'BB-4', created: '2026-11-15T11:00:00.000Z' }),
   ]);
   const earliest = earliestVisible(laterSurge);
-  assert.equal(earliest.date, '2026-11-15');
-  assert.equal(earliest.kind, 'scope-added');
-  assert.match(earliest.basis, /Scope surge after the initial 30-day creation window: 3/);
+  assert.equal(earliest.date, null);
+  assert.equal(earliest.firstSignal, null);
+  assert.deepEqual(earliest.scopeSurgeDays, [{ date: '2026-11-15', count: 3 }]);
 });
 
-test('earliestVisible prefers a core signal over seeding and later surges', () => {
+test('earliestVisible reports a lone core signal as isolated, surges as context', () => {
   const timeline = buildTimeline([
     issue({ key: 'BB-1', created: '2021-07-12T09:00:00.000Z' }),
     issue({ key: 'BB-2', created: '2021-07-12T10:00:00.000Z' }),
@@ -761,10 +765,13 @@ test('earliestVisible prefers a core signal over seeding and later surges', () =
     issue({ key: 'BB-42', created: '2024-10-25T11:00:00.000Z' }),
   ]);
   const earliest = earliestVisible(timeline);
-  assert.equal(earliest.date, '2023-03-25');
-  assert.equal(earliest.kind, 'reopened');
-  assert.equal(earliest.issueKey, 'BB-36');
+  assert.equal(earliest.date, null);
+  assert.equal(earliest.isolated, true);
+  assert.equal(earliest.firstSignal.date, '2023-03-25');
+  assert.equal(earliest.firstSignal.kind, 'reopened');
+  assert.equal(earliest.firstSignal.issueKey, 'BB-36');
   assert.equal(earliest.excludedInitialScopeSurgeDays, 1);
+  assert.deepEqual(earliest.scopeSurgeDays, [{ date: '2024-10-25', count: 3 }]);
 });
 
 test('reversalImpact counts exact signals 7 days before and after', () => {

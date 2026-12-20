@@ -30,14 +30,15 @@ we first see it?* The product is ordered the way a post-mortem runs:
 
 - **Replay** — when did it start? Signal timeline, decision reversals,
   reopened and blocked work, and a deterministically computed
-  *earliest visible wobble*: the earliest exact-dated core signal
-  (reversal, reopen, or changelog-dated block), with a scope surge of
-  3+ issues in a day counting only after the initial 30-day creation
-  window — a seeding/sample-data burst is not a wobble. The 3-per-day
-  surge threshold is an empirical rule of thumb, not a calibrated
-  value; the UI says so too. Estimated-date
-  signals are labelled and excluded from that calculation, never
-  silently dated.
+  *earliest visible wobble*. A wobble is a cluster, measured against
+  the project's own rhythm: the first exact-dated core signal
+  (reversal, reopen, or changelog-dated block) that opens a 7-day
+  window holding at least max(2, 2 × the typical week + 1) core
+  signals. One reopen in a healthy project is shown as an isolated
+  signal, not a wobble; scope surges are context only. The threshold
+  is a rule of thumb, not a calibrated value, and the UI says so.
+  Estimated-date signals are labelled and excluded from the
+  calculation, never silently dated.
 - **Explain** — why? ProveDone evidence verdicts, decision context,
   knowledge concentration, and a before/after comparison around each
   reversal: 7 days each side, the reversal itself excluded, led by
@@ -132,8 +133,8 @@ Day 14 reopen, Day 18 the only payments holder goes on leave, Day 21
 release slips — but every verdict, date and count shown for it is
 computed by the same functions that analyse a real project
 (`summarizeBlackBox`, `evaluateEvidence`, `simulateLeave`). Expected
-result: earliest visible wobble on Day 8 (the Day 1 creation burst is
-excluded as seeding), in the week after the reversal one reopen, one new
+result: earliest visible wobble on Day 8 (the reversal opens a 7-day
+window with the Day 10 block and the Day 14 reopen), in the week after the reversal one reopen, one new
 block and median review wait 24h → 60h, the Day 12 Done claim `Claimed
 only` (assignee self-test plus a question) turning `Contradicted` on Day
 13 ("Not tested on staging. Do not release."), and a high-risk leave
@@ -307,10 +308,27 @@ The manifest declares one `rovo:mcp` module (`provedone-mcp`, displayed as
    `app.id` in `manifest.yml`) and completes an OAuth consent flow scoped to
    sites where the app is installed.
 
+## Measured on public Jira data
+
+Unit tests show the rules do what the author expected. Two measurements
+on public Apache Jira data show what they do on comments and histories
+the author did not write (method, limits and every number in
+[eval/README.md](eval/README.md)):
+
+- **Verification comments.** 279 comments from 10 projects, labelled
+  before the rules were changed, half held out. On the held-out half:
+  sign-off precision 8/8 and recall 8/9 (was 2/9), no false sign-off in
+  123 other comments, false rejections 1/131 (was 2/131). Only 17
+  sign-offs in the sample, one labeller, open-source review dialect.
+- **Earliest visible wobble.** Over 25 windows of 100 issues from five
+  projects, the previous rule reported a wobble in 25 of 25 — it said
+  nothing. The cluster rule reports one in 10 of 25. This is
+  selectivity, not correctness: there is no ground truth for "wobbled".
+
 ## Tests
 
 `npm test` runs the node:test suites for the rule engines (no Jira
-needed). Latest run, 2026-12-20, Node 22: **104 tests, 104 pass, 0 fail**.
+needed). Latest run, 2026-12-20, Node 22: **114 tests, 114 pass, 0 fail**.
 They include the second-round review counterexamples: negations ("Not
 tested. Do not release."), questions ("Can you verify?"), "Not approved",
 Korean 안 됨 / 미검증 / 반려, conflicting records (latest wins),
@@ -325,7 +343,13 @@ green", 검증은 다음 주에, "verified last sprint, needs recheck") are not
 sign-offs; and deploys, rollbacks, tests, CI config and file clean-up
 ("Rolled back the deploy of the payment service") or the alternative in
 a first decision ("use Postgres instead of MySQL") are not decision
-reversals.
+reversals. Fourth-round additions: ordinary uses of verification words
+("I checked the calendar", "Approved budget is attached", "the verified
+badge") are not sign-offs; sign-off dialect without a verification verb
+("+1", "LGTM", "CI looks clean", "10 runs of the test passed") is; bug
+talk on a bug ticket ("the regression is also in 4.22.x") is not a
+failed verification; and the earliest visible wobble is a cluster
+against the project's typical week, not the first signal.
 
 ## Development
 
@@ -336,7 +360,7 @@ npm install -g @forge/cli
 forge login            # Atlassian email + API token (Forge scopes)
 forge site provision   # free 90-day demo site with Rovo Enterprise
 npm install
-npm test               # node:test unit tests for the rule engines (104)
+npm test               # node:test unit tests for the rule engines (114)
 forge lint
 forge deploy -e development
 forge install --demo-site --product jira -e development

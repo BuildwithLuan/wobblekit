@@ -207,16 +207,20 @@ const App = () => {
               {summary.earliestVisible.basis}
             </Text>
             <Text>
-              A scope surge means 3+ new issues on one day — an empirical threshold, not a
-              calibrated one.
+              A wobble is a cluster: more reversals, reopens and blocks inside 7 days than
+              this project's typical week. The threshold is a rule of thumb, not a
+              calibrated value.
             </Text>
           </SectionMessage>
         ) : (
-          <Text>
-            Earliest visible wobble: not determinable from exact-dated key signals in
-            this window. {summary.earliestVisible?.basis || ''} (A scope surge means 3+ new
-            issues on one day — an empirical threshold, not a calibrated one.)
-          </Text>
+          <SectionMessage appearance="information" title="No wobble cluster in this window">
+            <Text>{summary.earliestVisible?.basis || ''}</Text>
+            <Text>
+              A wobble is a cluster: more reversals, reopens and blocks inside 7 days than
+              this project's typical week. One isolated reopen is not a wobble. The
+              threshold is a rule of thumb, not a calibrated value.
+            </Text>
+          </SectionMessage>
         )}
         {!summary.hasDecisionRecords && (
           <SectionMessage appearance="information" title="No decision records yet">

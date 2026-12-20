@@ -905,114 +905,160 @@ export function simulateLeave(issues, person, from, to) {
 
 // --- Earliest visible wobble ---------------------------------------------------
 //
-// Deterministic, not narrated: the earliest exact-dated key signal in
-// the collected timeline. Core signals are decision reversals, reopened
-// issues, and blocked work with a changelog timestamp. A scope surge
-// (3+ issues added on one day) is only a secondary candidate once it
-// occurs more than 30 days after the first collected issue was created:
-// a burst inside that initial window is project seeding / sample-data
-// creation, not evidence the project had started to wobble. Estimated-
-// date signals are excluded — a flight recorder must not date its first
-// warning from a guess — and counted so surfaces can say what was left
-// out.
+// Deterministic, not narrated. Fourth-round review, 2026-12-20: the old
+// rule dated the wobble from the first core signal (or the first day with
+// 3+ new issues after the initial 30 days). Run over 25 windows of 100
+// issues from five public Jira projects it reported a wobble in 25 of 25
+// — including windows with no reopen, block or reversal at all. A rule
+// that always fires says nothing.
+//
+// A wobble is now a cluster, measured against the project's own rhythm:
+//
+//   - core signals are decision reversals, reopened issues and blocked
+//     work with a changelog timestamp (exact-dated only; a flight
+//     recorder must not date its first warning from a guess);
+//   - the typical week is the median number of core signals per week
+//     across the collected timeline;
+//   - the wobble starts at the first core signal that opens a 7-day
+//     window holding at least max(2, 2 × typical week + 1) core signals.
+//
+// A single reopen in a healthy project is reported as `firstSignal` and
+// labelled isolated; it is not a wobble. Scope surges are context only
+// (`scopeSurgeDays`): on an active project three new issues in a day is
+// ordinary. The thresholds are rules of thumb, calibrated only as far as
+// scripts/backtest-public-jira.mjs shows, and the UI says so.
 export const SCOPE_SURGE_THRESHOLD = 3;
 export const INITIAL_SCOPE_BURST_DAYS = 30;
+export const WOBBLE_WINDOW_DAYS = 7;
+export const WOBBLE_MIN_CLUSTER = 2;
+const CORE_KINDS = ['decision-reversal', 'reopened', 'blocked'];
 
 export function earliestVisible(timeline) {
   const events = timeline || [];
+  const ms = (e) => new Date(e.at).getTime();
   const exact = events
     .filter((e) => e.dateConfidence === 'exact' && e.at)
-    .sort(
-      (a, b) =>
-        new Date(a.at).getTime() - new Date(b.at).getTime() ||
-        String(a.at).localeCompare(String(b.at)),
-    );
+    .sort((a, b) => ms(a) - ms(b) || String(a.at).localeCompare(String(b.at)));
   const estimatedKey = events.filter(
-    (e) =>
-      e.dateConfidence !== 'exact' &&
-      ['decision-reversal', 'reopened', 'blocked'].includes(e.kind),
+    (e) => e.dateConfidence !== 'exact' && CORE_KINDS.includes(e.kind),
   );
+  const core = exact.filter((e) => CORE_KINDS.includes(e.kind));
 
+  // Scope surges: context, never the onset.
   const scopeByDay = new Map();
   for (const e of exact) {
     if (e.kind !== 'scope-added') continue;
     const day = String(e.at).slice(0, 10);
     scopeByDay.set(day, (scopeByDay.get(day) || 0) + 1);
   }
-
   const firstScope = exact.find((e) => e.kind === 'scope-added') || null;
   const dayNumber = (day) => {
     const [year, month, date] = day.split('-').map(Number);
     return Date.UTC(year, month - 1, date) / 86400000;
   };
   const firstScopeDay = firstScope ? String(firstScope.at).slice(0, 10) : null;
-  // Judge a surge by its calendar day, not by individual timestamps:
-  // a surge day 30 or fewer days after the first collected issue is an
-  // initial creation burst as a whole, even if some of its issues were
-  // created later that day.
-  const surgeDayAge = (day) =>
-    firstScopeDay ? dayNumber(day) - dayNumber(firstScopeDay) : null;
-  const isScopeSurge = (e) =>
-    e.kind === 'scope-added' &&
-    scopeByDay.get(String(e.at).slice(0, 10)) >= SCOPE_SURGE_THRESHOLD;
-  const excludedInitialSurgeDays = new Set(
-    exact
-      .filter((e) => {
-        if (!isScopeSurge(e)) return false;
-        const age = surgeDayAge(String(e.at).slice(0, 10));
-        return age !== null && age <= INITIAL_SCOPE_BURST_DAYS;
-      })
-      .map((e) => String(e.at).slice(0, 10)),
+  const surgeDays = [...scopeByDay.entries()]
+    .filter(([, count]) => count >= SCOPE_SURGE_THRESHOLD)
+    .map(([day, count]) => ({
+      date: day,
+      count,
+      age: firstScopeDay ? dayNumber(day) - dayNumber(firstScopeDay) : null,
+    }));
+  // A surge day 30 or fewer days after the first collected issue is an
+  // initial creation burst (project seeding / sample data), judged by
+  // calendar day.
+  const initialSurgeDays = surgeDays.filter(
+    (d) => d.age !== null && d.age <= INITIAL_SCOPE_BURST_DAYS,
   );
+  const scopeSurgeDays = surgeDays
+    .filter((d) => d.age !== null && d.age > INITIAL_SCOPE_BURST_DAYS)
+    .map(({ date, count }) => ({ date, count }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 
-  const candidates = exact.filter((e) => {
-    if (['decision-reversal', 'reopened', 'blocked'].includes(e.kind)) {
-      return true;
+  // The project's own rhythm: median core signals per week.
+  const weekMs = WOBBLE_WINDOW_DAYS * 86400000;
+  let typicalWeek = 0;
+  let weeks = 0;
+  if (exact.length > 0) {
+    const start = ms(exact[0]);
+    weeks = Math.floor((ms(exact[exact.length - 1]) - start) / weekMs) + 1;
+    const counts = new Array(weeks).fill(0);
+    for (const e of core) counts[Math.floor((ms(e) - start) / weekMs)] += 1;
+    typicalWeek = median(counts) ?? 0;
+  }
+  const threshold = Math.max(WOBBLE_MIN_CLUSTER, Math.ceil(2 * typicalWeek) + 1);
+
+  let onset = null;
+  let clusterSignals = [];
+  for (const candidate of core) {
+    const from = ms(candidate);
+    const inWindow = core.filter((e) => ms(e) >= from && ms(e) < from + weekMs);
+    if (inWindow.length >= threshold) {
+      onset = candidate;
+      clusterSignals = inWindow;
+      break;
     }
-    if (!isScopeSurge(e)) return false;
-    const age = surgeDayAge(String(e.at).slice(0, 10));
-    return age !== null && age > INITIAL_SCOPE_BURST_DAYS;
-  });
+  }
 
-  const excludedInitialNote = excludedInitialSurgeDays.size
-    ? ` ${excludedInitialSurgeDays.size} initial scope-surge day(s) within ${INITIAL_SCOPE_BURST_DAYS} days of the first collected issue were excluded as project-seeding bursts.`
+  const brief = (e) =>
+    e
+      ? {
+          at: e.at,
+          date: String(e.at).slice(0, 10),
+          kind: e.kind,
+          issueKey: e.issueKey,
+          detail: e.detail,
+        }
+      : null;
+  const firstSignal = brief(core[0] || null);
+  const estimatedNote = estimatedKey.length
+    ? ` ${estimatedKey.length} estimated-date key signal(s) excluded from this calculation.`
     : '';
+  const seedingNote = initialSurgeDays.length
+    ? ` ${initialSurgeDays.length} initial scope-surge day(s) within ${INITIAL_SCOPE_BURST_DAYS} days of the first collected issue were set aside as project-seeding bursts.`
+    : '';
+  const rhythm = `typical week in this window: ${typicalWeek} core signal(s) over ${weeks} week(s); wobble threshold: ${threshold} within ${WOBBLE_WINDOW_DAYS} days`;
+  const common = {
+    firstSignal,
+    coreSignalCount: core.length,
+    cluster: {
+      windowDays: WOBBLE_WINDOW_DAYS,
+      threshold,
+      typicalWeek,
+      weeks,
+      count: clusterSignals.length,
+      signals: clusterSignals.map(brief),
+    },
+    scopeSurgeDays,
+    excludedEstimatedKeySignals: estimatedKey.length,
+    excludedInitialScopeSurgeDays: initialSurgeDays.length,
+  };
 
-  if (candidates.length === 0) {
+  if (!onset) {
+    const why =
+      core.length === 0
+        ? 'No exact-dated core signal (reversal, reopen, or changelog-dated block) in the collected window.'
+        : `${core.length} exact-dated core signal(s), none clustered: no ${WOBBLE_WINDOW_DAYS}-day window holds ${threshold} of them, so they read as isolated events, not a wobble. First isolated signal: ${firstSignal.date} (${firstSignal.kind}, ${firstSignal.issueKey}).`;
     return {
       at: null,
       date: null,
       kind: null,
       issueKey: null,
       detail: null,
-      basis:
-        'No exact-dated core signal (reversal, reopen, or changelog-dated block) and no scope surge after the initial creation window in the collected window.' +
-        excludedInitialNote,
-      excludedEstimatedKeySignals: estimatedKey.length,
-      excludedInitialScopeSurgeDays: excludedInitialSurgeDays.size,
+      isolated: core.length > 0,
+      basis: `${why} (${rhythm}.)${seedingNote}${estimatedNote}`,
+      ...common,
     };
   }
 
-  const first = candidates[0];
-  const surge =
-    first.kind === 'scope-added'
-      ? ` Scope surge after the initial ${INITIAL_SCOPE_BURST_DAYS}-day creation window: ${scopeByDay.get(String(first.at).slice(0, 10))} issues added that day.`
-      : '';
   return {
-    at: first.at,
-    date: String(first.at).slice(0, 10),
-    kind: first.kind,
-    issueKey: first.issueKey,
-    detail: first.detail,
+    ...brief(onset),
+    isolated: false,
     basis:
-      `Earliest exact-dated key signal (${first.dateSource || 'exact timestamp'}).` +
-      surge +
-      excludedInitialNote +
-      (estimatedKey.length
-        ? ` ${estimatedKey.length} estimated-date key signal(s) excluded from this calculation.`
-        : ''),
-    excludedEstimatedKeySignals: estimatedKey.length,
-    excludedInitialScopeSurgeDays: excludedInitialSurgeDays.size,
+      `First of ${clusterSignals.length} exact-dated core signals inside ${WOBBLE_WINDOW_DAYS} days (${onset.dateSource || 'exact timestamp'}; ${rhythm}).` +
+      seedingNote +
+      estimatedNote,
+    ...common,
   };
 }
 

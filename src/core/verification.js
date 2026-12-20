@@ -53,13 +53,28 @@ const REJECT_PHRASES_KO =
 // failures", "nothing failed", "didn't fail") or repaired ("fixed the
 // failing test") is not a failure.
 const FAILURE_EN =
-  /\b(fail(?:s|ed|ing|ure|ures)?|reject(?:s|ed)?|broken|breaks|regression(?:s)?|crash(?:es|ed|ing)?|does(?:n't| not) work|not working|bug(?:s)? found|still (?:broken|failing|reproduces))\b/i;
+  /\b(fail(?:s|ed|ure|ures)?|failing(?!\s+tests?\b)|rejected|broken|breaks|crash(?:es|ed|ing)?|does(?:n't| not) (?:work|pass)|did(?:n't| not) (?:work|pass)|not working|bug(?:s)? found|still (?:broken|failing|reproduces|seeing|getting|hitting))\b/i;
 // A defect that is present: "confirmed the bug", "found one bug", "the
 // bug is still there". Verification verbs aimed at a defect report the
 // defect, not a sign-off. A defect followed by fixed/resolved/gone is a
 // fix report and is left alone; a negated one ("no bugs") is not a defect.
 const DEFECT_EN =
-  /\b(?:bug|defect|error|problem|regression|crash)(?:s)?\b(?!\s*(?:fix|fixes|fixed|is fixed|was fixed|are fixed|has been fixed|is resolved|was resolved|resolved|is gone|no longer))|\bfound (?:a|an|one|two|three|another|some|new|\d+)\b.{0,20}?\b(?:issue|issues)\b|\bstill (?:there|happens|happening|occurs|present|reproducible)\b/i;
+  /\b(?:bug|defect|error|problem|regression|crash)(?:s)?\b(?![\s-]*(?:fix|fixes|fixed|is fixed|was fixed|are fixed|has been fixed|is resolved|was resolved|resolved|is gone|no longer|patch|handling|messages?|codes?|logs?|reports?|tracker|page|state|path|cases?|rate|budget))|\bfound (?:a|an|one|two|three|another|some|new|\d+)\b.{0,20}?\b(?:issue|issues)\b|\bstill (?:there|happens|happening|occurs|present|reproducible)\b/i;
+// Fourth-round review, 2026-12-20 (public Jira sample, eval/): bug
+// tickets talk about bugs. "The regression is also in 4.22.x" on a
+// merged fix, "bug-fix releases", "Solr should reject such names" are
+// discussion, not a failed verification. A defect noun reports a live
+// defect only next to a verification or discovery verb ("confirmed the
+// bug", "found one bug", "the bug is still there").
+const DEFECT_CONTEXT =
+  /\b(?:confirm\w*|verif\w*|tested|testing|checked|reviewed|qa|found|finding|seeing|saw|hit|hitting|reproduc\w*|still|another)\b/i;
+// A failure the same sentence calls unrelated or already repaired is not
+// a live failure: "usual simulator failures but nothing related to this",
+// "check style failed in CI, I patched and pushed".
+const FAILURE_UNRELATED =
+  /\b(?:unrelated|not related|nothing related|pre-?existing|usual|known flak\w+)\b/i;
+const FAILURE_REPAIRED_AFTER =
+  /\b(?:fail\w*|broken|breaks)\b.*\b(?:patched|fixed|resolved|addressed|re-?ran)\b/i;
 const DEFECT_KO = /(?:문제|버그|오류|결함)\s*(?:가|이|는|은)?\s*(?:있|남아|여전|재현|발생|발견)/;
 // Words that, just before a failure term, mean it was repaired.
 const REPAIRED_EN = /\b(fixed|fix|fixes|fixing|resolved|repaired|addressed|patched|removed|deflaked)\b/i;
@@ -68,7 +83,7 @@ const FAILURE_KO = /(실패|오류\s*(?:발생|남|재현)|깨짐|깨져|재현�
 
 // English negators that flip a following verification or failure word.
 const NEGATOR_EN =
-  /\b(not|never|no|none|nothing|without|cannot|can't|couldn't|didn't|don't|doesn't|hasn't|haven't|isn't|wasn't|weren't|won't|yet to|unable to|zero|0)\b/i;
+  /\b(not|never|no|none|nothing|without|cannot|can't|couldn't|didn't|don't|doesn't|hasn't|haven't|isn't|wasn't|weren't|won't|yet to|unable to|zero|(?<![\d.])0(?![\d.]))\b/i;
 // Korean negation is mostly postfixed to the verb, plus a 미- prefix.
 const UNVERIFIED_KO =
   /(미\s*(?:검증|확인|테스트)|(?:검증|확인|테스트|승인|리뷰|검토)\s*(?:을|를|이|가|은|는)?\s*(?:안|못|않|없|전|아직|필요|예정|대기|중)|아직\s*(?:검증|확인|테스트|승인))/;
@@ -86,12 +101,33 @@ const STALE_KO = /(재\s*(?:검증|확인|테스트)|다시\s*(?:검증|확인|�
 const VERIFY_BASE = /^(verify|verifying|approve|sign-off)$/i;
 const FIRST_PERSON_SIGNOFF = /\b(?:i|we)\s+(?:hereby\s+)?(?:approve|verify)\b(?!.*\b(?:once|when|if|after|until|as soon as|provided)\b)/i;
 const FUTURE_OR_CONDITION_EN =
-  /\b(?:will|'ll|going to|shall|to be|should be|must be|once|until|as soon as|provided|pending|if)\b/i;
+  /\b(?:will|'ll|going to|shall|to be|should be|must be|(?:could|can|would|might|may) be|once|until|as soon as|provided|pending|if)\b/i;
 const FUTURE_KO = /(다음\s*(?:주|달|스프린트|번)|내일|나중에|추후|이후에|예정|하겠|할게|할\s*것|할\s*계획|할\s*거)/;
+
+// Sign-off dialect that carries no verification verb: "+1", "LGTM",
+// "looks good", "works as expected", "CI looks clean", "10 runs of the
+// test passed", "Successful TC suite run". Fourth-round review: on a
+// public Jira sample the old vocabulary found 2 of 17 real sign-offs.
+const SIGNOFF_EN =
+  /(?:^|[\s(])\+1(?=$|[\s.,!)])|\blgtm\b|\blooks good\b|\bship it\b|\bworks (?:as expected|fine|well|now|for me|on|in)\b|\bsign(?:ed)?[- ]?off (?:complete|completed|done|given|received)\b|\b(?:tests?|test runs?|runs?|iterations?|suite|ci|build|checks?|pipeline)\b[^.;]{0,40}?\b(?:pass(?:ed|es|ing)?|(?:is|are|was|were|looks?)(?: not|n't)? (?:ok|okay|green|clean))\b|\bsuccessful\w*\b[^.;]{0,40}?\b(?:run|suite|build)\b/i;
+const SIGNOFF_CONDITION = /\b(?:once|until|as soon as|provided|pending|if|assuming|will|'ll|going to)\b/i;
+
+// Weak verification verbs are ordinary words too: "I checked the
+// calendar", "Reviewed the requirements doc before starting", "Approved
+// budget is attached". They count as a sign-off only when they stand
+// alone ("Reviewed and approved."), point at the work ("checked the
+// fix", "confirmed on staging") or state a clean result ("checked — no
+// issues found"). Used as an adjective ("the verified badge", a
+// "tested" label) no verification word is a sign-off.
+const WEAK_VERB = /^(?:checked|reviewed|confirmed|approved?|approve)$/i;
+const ADJECTIVE_BEFORE = /(?:\b(?:a|an|the|this|that|our|your|its|their)\s+|["'“‘`])$/i;
+const PARTICIPLE = /^(?:verified|tested|approved|reviewed|confirmed|checked)$/i;
+const WORK_OBJECT =
+  /^(?:$|(?:and|by|on|in|against|with|locally|manually|working|ok|okay|fine|good|no)\b|(?:it|this|that|these|those|them|everything|all)\b|(?:(?:the|this|that|your|his|her|their|my|our)\s+)?(?:(?:latest|new|updated|final)\s+)?(?:fix|fixes|change|changes|patch|pr|pull request|mr|merge request|build|feature|branch|release|behaviou?r|page|output|results?|code|diff|commit|implementation|ticket|issue|story|work|deployment|deploy|version|flow|screen|ui|api|endpoint|tests?|bug|defect|problem|regression|error|crash)\b)/i;
 
 // Requests and questions.
 const REQUEST_EN =
-  /^\s*(?:@\S+\s+)?(?:can|could|would|will|did|has|have|is|was|does|should)\s+(?:you|someone|anyone|we|it|this|they|qa)\b|^\s*(?:@\S+\s+)?(?:please|pls|plz|kindly)\b|\b(?:needs?|requires?|waiting (?:for|on)|pending|awaiting|ready for|request(?:ing)?)\s+(?:a\s+|an\s+)?(?:review|verification|testing|qa|approval|sign-?off|test)\b|\b(?:needs?|requires?) to be (?:verified|tested|reviewed|approved)\b/i;
+  /^\s*(?:(?:@\S+|\[~[^\]]+\])[\s,]*)*(?:can|could|would|will|did|has|have|is|was|does|should)\s+(?:you|someone|anyone|we|it|this|they|qa)\b|^\s*(?:(?:@\S+|\[~[^\]]+\])[\s,]*)*(?:please|pls|plz|kindly)\b|\b(?:needs?|requires?|waiting (?:for|on)|pending|awaiting|ready for|request(?:ing)?)\s+(?:a\s+|an\s+)?(?:review|verification|testing|qa|approval|sign-?off|test)\b|\b(?:needs?|requires?) to be (?:verified|tested|reviewed|approved)\b/i;
 const REQUEST_KO =
   /(부탁|요청|해\s*주세요|해주세요|해\s*주실|해주실|해\s*주시|해주시|바랍니다|필요합니다|가능할까요|가능한가요|나요|까요|습니까|했어요\s*\?|됐나요|되었나요)/;
 
@@ -118,13 +154,33 @@ function negatedBefore(clause, match, window = 3) {
   return NEGATOR_EN.test(scope);
 }
 
-function failureIsLive(clause, match) {
+function failureIsLive(clause, match, sentence = clause, window = 3) {
   if (!match || negatedBefore(clause, match)) return false;
-  const before = clause.slice(0, match.index).trim().split(/\s+/).filter(Boolean).slice(-3).join(' ');
+  if (FAILURE_UNRELATED.test(sentence) || FAILURE_REPAIRED_AFTER.test(sentence)) return false;
+  const before = clause.slice(0, match.index).trim().split(/\s+/).filter(Boolean).slice(-window).join(' ');
   return !REPAIRED_EN.test(before);
 }
 
-function classifyClause(clause) {
+// The first verification word in the clause that is really used as one:
+// not an adjective ("the verified badge"), and for weak verbs only with
+// the work or a result as its object.
+function verificationMatch(clause) {
+  const pattern = new RegExp(VERIFY_EN.source, 'gi');
+  for (const match of clause.matchAll(pattern)) {
+    const before = clause.slice(0, match.index);
+    if (PARTICIPLE.test(match[1]) && ADJECTIVE_BEFORE.test(before)) continue;
+    if (WEAK_VERB.test(match[1])) {
+      const after = clause
+        .slice(match.index + match[0].length)
+        .replace(/^[\s—–\-:.!)]+/, '');
+      if (!WORK_OBJECT.test(after)) continue;
+    }
+    return match;
+  }
+  return null;
+}
+
+function classifyClause(clause, sentence = clause) {
   if (REJECT_PHRASES_EN.test(clause) || REJECT_PHRASES_KO.test(clause)) return C.REJECTED;
 
   if (STALE_EN.test(clause) || STALE_KO.test(clause)) return C.UNVERIFIED;
@@ -141,11 +197,23 @@ function classifyClause(clause) {
     return C.UNVERIFIED;
   }
 
-  if (failureIsLive(clause, clause.match(FAILURE_EN))) return C.REJECTED;
-  if (failureIsLive(clause, clause.match(DEFECT_EN))) return C.REJECTED;
+  if (failureIsLive(clause, clause.match(FAILURE_EN), sentence)) return C.REJECTED;
+  if (
+    DEFECT_CONTEXT.test(sentence) &&
+    failureIsLive(clause, clause.match(DEFECT_EN), sentence, 5)
+  ) {
+    return C.REJECTED;
+  }
   if (FAILURE_KO.test(clause) || DEFECT_KO.test(clause)) return C.REJECTED;
 
-  const verify = clause.match(VERIFY_EN);
+  const signoff = clause.match(SIGNOFF_EN);
+  if (signoff) {
+    if (NEGATOR_EN.test(signoff[0]) || negatedBefore(clause, signoff)) return C.REJECTED;
+    if (SIGNOFF_CONDITION.test(clause)) return C.REQUESTED;
+    return C.VERIFIED;
+  }
+
+  const verify = verificationMatch(clause);
   if (verify) {
     if (negatedBefore(clause, verify)) return C.UNVERIFIED;
     const before = clause.slice(0, verify.index);
@@ -167,7 +235,7 @@ export function classifyVerificationComment(text) {
     const isQuestion = /[?？]\s*$/.test(sentence);
     const isRequest = REQUEST_EN.test(sentence) || REQUEST_KO.test(sentence);
     for (const clause of clausesOf(sentence)) {
-      let cls = classifyClause(clause);
+      let cls = classifyClause(clause, sentence);
       // A question or request about verification is not a verification.
       // Failures stay failures even inside a question ("Why did tests fail?"
       // still reports a failure).

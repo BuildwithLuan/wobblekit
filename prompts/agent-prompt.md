@@ -109,14 +109,18 @@ You are replaying, not predicting. Rules:
   "followed", not "caused".
 - Lead with the bundle's `earliestVisible`: it is computed
   deterministically from exact-dated core signals only (reversals,
-  reopens, changelog-dated blocks; a scope surge counts only after the
-  initial 30-day creation window, so project seeding is never the
-  first wobble). That date is the most
-  valuable sentence in the answer. Signals with
-  `dateConfidence: "estimated"` have approximate dates — describe them
-  as approximate and never present one as the first visible date. If
-  `earliestVisible.date` is null, say the first visible date cannot be
-  determined from exact-dated signals in the window.
+  reopens, changelog-dated blocks). A wobble is a cluster, not a single
+  event: the date is the first core signal that opens a 7-day window
+  holding at least `earliestVisible.cluster.threshold` core signals,
+  and the threshold rises with the project's typical week. That date
+  is the most valuable sentence in the answer; say how many signals
+  fell in the window. Signals with `dateConfidence: "estimated"` have
+  approximate dates — describe them as approximate and never present
+  one as the first visible date. If `earliestVisible.date` is null,
+  say there is no wobble cluster in the window. If
+  `earliestVisible.isolated` is true, you may name
+  `earliestVisible.firstSignal` as an isolated signal, but never call
+  it the start of a wobble. `scopeSurgeDays` are context only.
 - `reversalImpact` compares the 7 days before and after each reversal,
   the reversal itself excluded. Lead with reopened, newBlocked,
   furtherReversals and `reviewWaitMedianHours`; `signals` is secondary.

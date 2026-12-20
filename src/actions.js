@@ -124,7 +124,10 @@ async function blackBoxBundle(projectKey) {
   // Cap the timeline so the agent gets the most recent signals, but
   // never cap away the earliest-visible signal the replay must lead with.
   let timeline = summary.timeline.slice(-60);
-  const earliest = summary.earliestVisible;
+  // Fall back to the first isolated signal so the agent can still cite it.
+  const earliest = summary.earliestVisible?.at
+    ? summary.earliestVisible
+    : summary.earliestVisible?.firstSignal;
   if (
     earliest?.at &&
     !timeline.some(
@@ -179,7 +182,7 @@ async function blackBoxBundle(projectKey) {
       'The replay covers the most recent issues only (see collection.count and collection.truncated); older signals may exist outside the window.',
       'Decision extraction is pattern-based; a missing decision signal does not prove no decision was made.',
       'Replay only signals present in the timeline. Do not invent dates, causes, or people.',
-      'Lead with earliestVisible: it is computed deterministically from exact-dated core signals only (reversal, reopen, changelog-dated block; a scope surge counts only after the initial 30-day creation window). Estimated-date signals (dateConfidence: estimated) must be described as approximate and never as the first visible date.',
+      'Lead with earliestVisible: it is computed deterministically from exact-dated core signals only (reversal, reopen, changelog-dated block). A wobble is a cluster: the first core signal that opens a 7-day window holding at least earliestVisible.cluster.threshold core signals, where the threshold is max(2, 2 x the typical week + 1). If earliestVisible.date is null and earliestVisible.isolated is true, say there is no wobble cluster in the window and name earliestVisible.firstSignal as an isolated signal, never as the start of a wobble. scopeSurgeDays are context only. Estimated-date signals (dateConfidence: estimated) must be described as approximate and never as the first visible date.',
       'reversalImpact compares the 7 days before and after each reversal (the reversal itself excluded): reopened, newBlocked, furtherReversals and the median review dwell time (reviewWaitMedianHours, review stays started in that window) are the headline metrics; signals is secondary context. It is a temporal comparison, not proof of causation; if sufficientData is false, say the windows are partial; if a reviewWaitMedianHours is null, do not claim a review-wait change.',
       'Cite every factual claim with its citation ID (for example [sig-3], [area-1]), then pass the draft to verify-citations before answering.',
     ],
