@@ -102,7 +102,11 @@ const App = () => {
           if (result?.error) setError(result.error);
           else {
             setData(result);
-            if (result?.sample && result.leave?.simulation) setSimulation(result.leave.simulation);
+            const preset = result?.sample ? result.leave : null;
+            setPerson(preset?.person ?? null);
+            setFrom(preset?.from ?? null);
+            setTo(preset?.to ?? null);
+            setSimulation(preset?.simulation ?? null);
           }
         })
         .catch((e) => {
@@ -422,10 +426,11 @@ const App = () => {
           <Select
             label="Person"
             options={peopleOptions}
+            value={peopleOptions.find(option => option.value === person) ?? null}
             onChange={(option) => { setSimulation(null); setPerson(option?.value || null); }}
           />
-          <DatePicker label="Leave starts" onChange={(value) => { setSimulation(null); setFrom(value); }} />
-          <DatePicker label="Leave ends" onChange={(value) => { setSimulation(null); setTo(value); }} />
+          <DatePicker label="Leave starts" value={from || ''} onChange={(value) => { setSimulation(null); setFrom(value); }} />
+          <DatePicker label="Leave ends" value={to || ''} onChange={(value) => { setSimulation(null); setTo(value); }} />
           <Button appearance="primary" onClick={runSimulation} isDisabled={!person || !from || !to || to < from}>
             Simulate leave
           </Button>
