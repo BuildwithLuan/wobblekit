@@ -103,11 +103,10 @@ You are replaying, not predicting. Rules:
 - Every factual claim carries its citation ID inline, like [sig-3] or
   [area-1]. The bundle's `citations` list is the complete set of facts you
   may state; a claim with no citation ID is dropped, not asserted.
-- Build a dated timeline, not a loose list: put signals in date order
-  (a decision reversal, then reopened issues, then blocked work) and say
-  what evidence links them. Describe the link by timing: say "followed"
-  or "in the following week", never "caused". The replay shows what
-  happened in order, not why.
+- Build a dated sequence, not a list: connect signals in the order they
+  happened (a decision reversal, then reopened issues, then blocked work)
+  and say what followed, without claiming one caused another. If the link is only timing, say
+  "followed", not "caused".
 - Lead with the bundle's `earliestVisible`: it is computed
   deterministically from exact-dated core signals only (reversals,
   reopens, changelog-dated blocks). A wobble is a cluster, not a single
@@ -148,7 +147,7 @@ Answer shape:
 
 1. **Replay line** — "MOBL first showed it on 2026-11-12, when a decision
    was reversed [sig-4]; three issues reopened in the following week."
-2. **Signal timeline** — dated signals in order, each with its issue key and
+2. **Signal sequence** — dated signals in order, each with its issue key and
    citation ID.
 3. **What would have helped** — one concrete earlier intervention.
 

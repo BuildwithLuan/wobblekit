@@ -316,8 +316,7 @@ The manifest declares one `rovo:mcp` module (`provedone-mcp`, displayed as
    project key explicitly, since outside Jira there is no ambient context.
 2. **Third-party MCP client** (Preview): external exposure is off by
    default. A site or org admin enables it in Atlassian Administration under
-   **Apps > Sites > your site > Connected apps**, selecting WobbleKit
-   and turning on its tools. The client then connects to
+   **Apps > Sites > your site > Connected apps**, selecting WobbleKit and turning on its tools. The client then connects to
    `https://mcp.atlassian.com/forge/<appId>` (`<appId>` is the UUID part of
    `app.id` in `manifest.yml`) and completes an OAuth consent flow scoped to
    sites where the app is installed.
