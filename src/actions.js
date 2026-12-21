@@ -2,7 +2,7 @@
 // verification of the agent's draft.
 //
 // The agent prompt (prompts/agent-prompt.md) turns bundles into a
-// claim-by-claim verdict table or a causal replay. Every signal, verdict,
+// claim-by-claim verdict table or a dated signal replay. Every signal, verdict,
 // and warning carries a citation ID (src/core/citations.js); before
 // answering, the agent passes its draft to verify-citations, which
 // recomputes the same bundle server-side and checks the draft against it.
@@ -116,7 +116,7 @@ export async function getEvidenceBundle(payload) {
 }
 
 // Project-level WobbleKit summary for replay narration. The agent turns
-// the signal timeline into a causal chain; it must not invent signals
+// the signal timeline into a dated replay; it must not invent signals
 // that are not in this bundle.
 async function blackBoxBundle(projectKey) {
   const collected = await collectProjectIssuesWithMeta(projectKey);
